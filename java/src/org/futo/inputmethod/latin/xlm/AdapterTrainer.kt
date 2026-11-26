@@ -25,6 +25,13 @@ class AdapterTrainer(
     private external fun addExample(handle: Long, example: String)
     private external fun train(handle: Long): Boolean // Long-running function
     private external fun setPlan(handle: Long, maxSteps: Int, ctx: Int, batch: Int, threads: Int): Int
+    private external fun requestStopNative(handle: Long)
+
+    /** Asks training to stop after the current step (any thread); nothing is saved. */
+    fun requestStop() = synchronized(this) {
+        // Under the lock so close() can't free the trainer at the same moment
+        if (handle != 0L) requestStopNative(handle)
+    }
 
     /** Returns the number of training steps that will run; [maxSteps] is only an upper limit. */
     fun setPlan(maxSteps: Int, ctx: Int, batch: Int, threads: Int): Int {
@@ -64,14 +71,17 @@ class AdapterTrainer(
         }
     }
 
-    fun close() {
-        closeNative(handle)
+    fun close() = synchronized(this) {
+        if (handle != 0L) closeNative(handle)
         handle = 0
     }
 
     /** Returns true if training succeeded and the adapter file was written. */
     suspend fun train(): Boolean = withContext(TrainingContext) {
         if(!isHandleValid()) throw IllegalStateException("Attempting to train with null handle")
+        // Background priority on the training thread itself: the worker threads it starts
+        // inherit it, so the keyboard and other apps always come first
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Exception) { }
         train(handle)
     }
 }

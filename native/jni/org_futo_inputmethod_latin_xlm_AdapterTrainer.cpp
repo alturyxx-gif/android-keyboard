@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cmath>
 //
 // Created by alex on 11/7/23.
@@ -43,6 +44,14 @@ struct AdapterTrainerState {
             auto *state = reinterpret_cast<AdapterTrainerState *>(userdata);
             state->OnProgress(progress);
         }
+
+        static bool ShouldStopCallback(void *userdata) {
+            auto *state = reinterpret_cast<AdapterTrainerState *>(userdata);
+            return state->stopRequested.load();
+        }
+
+        // Set from another thread (e.g. the screen turned on); checked before every step
+        std::atomic<bool> stopRequested{false};
 
         JNIEnv *env;
         jobject callbackObject;
@@ -91,6 +100,8 @@ struct AdapterTrainerState {
             params.common.callbacks.userdata = this;
             params.common.callbacks.loss     = AdapterTrainerState::OnLossCallback;
             params.common.callbacks.progress = AdapterTrainerState::OnProgressCallback;
+            params.common.callbacks.should_stop = AdapterTrainerState::ShouldStopCallback;
+            params.common.callbacks.stopped = false;
 
             if(!spm.LoadFromSerializedProto(metadata.ext_tokenizer_data).ok()){
                 AKLOGE("Failed to load tokenizer!");
@@ -222,6 +233,10 @@ struct AdapterTrainerState {
         state->callbackObject = instance;
 
         int result = state->Train();
+        if(result == 2) {
+            AKLOGI("training stopped early on request");
+            return JNI_FALSE;
+        }
         if(result != 0) {
             AKLOGE("train returned with non-zero code %d", result);
             return JNI_FALSE;
@@ -238,7 +253,17 @@ struct AdapterTrainerState {
         return state->params.common.adam_n_iter;
     }
 
+    static void xlm_AdapterTrainer_requestStop(JNIEnv *env, jclass clazz, jlong statePtr) {
+        auto *state = reinterpret_cast<AdapterTrainerState *>(statePtr);
+        if(state != nullptr) state->stopRequested.store(true);
+    }
+
     static const JNINativeMethod sMethods[] = {
+            {
+                    const_cast<char *>("requestStopNative"),
+                    const_cast<char *>("(J)V"),
+                    reinterpret_cast<void *>(xlm_AdapterTrainer_requestStop)
+            },
             {
                     const_cast<char *>("openNative"),
                     const_cast<char *>("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;F)J"),

@@ -1624,7 +1624,9 @@ int finetune_train(struct train_params params) {
     AKLOGI("\n");
 
     int new_iters = opt->iter - opt_cb_data.last_save_iter;
-    if (new_iters > 0) {
+    // Stopped early (the phone is in use): don't write a half-trained adapter
+    const bool stopped_early = params.common.callbacks.stopped;
+    if (new_iters > 0 && !stopped_early) {
         train->train_its     += new_iters;
         train->train_tokens  += new_iters * opt->params.n_gradient_accumulation * n_batch * n_tokens;
 
@@ -1637,5 +1639,5 @@ int finetune_train(struct train_params params) {
     ggml_free(lora.ctx);
     llama_free(lctx);
     llama_free_model(lmodel);
-    return 0;
+    return stopped_early ? 2 : 0;
 }

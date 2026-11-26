@@ -179,7 +179,7 @@ fun PersonalisationScreen(navController: NavHostController) {
                 Button(enabled = !isTraining, onClick = {
                     PersonalisationStore.flush(context)
                     scheduleTrainingWorkerImmediately(context)
-                    Toast.makeText(context, "Training started", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Training will start when you turn the screen off", Toast.LENGTH_LONG).show()
                 }) { Text("Train now") }
 
                 OutlinedButton(enabled = !isTraining && hasPrevious, onClick = {
@@ -202,7 +202,7 @@ fun PersonalisationScreen(navController: NavHostController) {
 
             ScreenTitle("Training runs")
             if (runs.isEmpty()) {
-                Tip("No training yet. It needs at least ${org.futo.inputmethod.latin.xlm.personal.TrainingDataBuilder.MIN_ENTRIES} words of typing, then runs while charging (or tap Train now).")
+                Tip("No training yet. It needs at least ${org.futo.inputmethod.latin.xlm.personal.TrainingDataBuilder.MIN_ENTRIES} words of typing, then runs while charging with the screen off (or tap Train now and turn the screen off).")
             }
             runs.take(15).forEach { run -> TrainingRunItem(run) }
 

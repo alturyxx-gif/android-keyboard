@@ -33,6 +33,10 @@ struct train_callbacks {
 
     void (*loss)(void* userdata, float loss);
     void (*progress)(void* userdata, float progress);
+    // Checked before every step: returning true stops training (nothing is saved)
+    bool (*should_stop)(void* userdata) = nullptr;
+    // Set when training was stopped by should_stop
+    bool stopped = false;
 };
 
 struct train_params_common {

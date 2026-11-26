@@ -22,6 +22,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.uix.USE_TRANSFORMER_FINETUNING
@@ -61,16 +62,13 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
     override suspend fun doWork(): Result {
         if(!context.getSetting(USE_TRANSFORMER_FINETUNING)) return Result.success()
         if(!context.isDirectBootUnlocked) return Result.retry()
-        // Automatic runs wait until you're not using the phone (screen off): training keeps
-        // several cores busy for half an hour and would make everything stutter. "Train now"
-        // runs straight away.
-        val manual = inputData.getBoolean(KEY_MANUAL, false)
-        if(!manual) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            if(pm.isInteractive) {
-                Log.i(TAG, "Phone in use, training later")
-                return Result.retry()
-            }
+        // Training only ever runs while you're not using the phone (screen off), including
+        // "Train now": it keeps several cores busy for half an hour and would make everything
+        // stutter. If the screen turns on during a run, it stops after the current step.
+        manual = inputData.getBoolean(KEY_MANUAL, false)
+        if(phoneInUse()) {
+            Log.i(TAG, "Phone in use, training later")
+            return Result.retry()
         }
 
         TrainingWorkerStatus.isTraining.value = true
@@ -83,6 +81,11 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
             }
             val result = train()
             TrainingWorkerStatus.state.emit(result)
+        } catch (e: TrainingStoppedException) {
+            // Not an error: you started using the phone (or pressed Stop). Nothing was changed;
+            // an automatic run tries again later.
+            Log.i(TAG, "Training stopped: ${e.message}")
+            return if (e.message == "cancelled") Result.success() else Result.retry()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -95,6 +98,21 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
             TrainingWorkerStatus.isTraining.value = false
         }
         return Result.success()
+    }
+
+    /** True when the screen is on (you're using the phone): training never runs then. */
+    private var manual = false
+    private fun phoneInUse(): Boolean {
+        val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isInteractive
+    }
+
+    private class TrainingStoppedException(why: String) : Exception(why)
+
+    /** Stops before the next step of work if the phone is in use or the run was cancelled. */
+    private fun checkStillAllowed() {
+        if (isStopped) throw TrainingStoppedException("cancelled")
+        if (phoneInUse()) throw TrainingStoppedException("the phone is in use")
     }
 
     private fun recordTrainingError(e: Throwable) {
@@ -198,21 +216,38 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
             val threads = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 4)
             val steps = trainer.setPlan(TrainingPlan.MAX_STEPS, TrainingPlan.CONTEXT_TOKENS, TrainingPlan.BATCH, threads)
 
+            checkStillAllowed()
             val powerManager = applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
             val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FUTOLatinIME::modelTrainer")
-            val ok = withContext(Dispatchers.Default) {
-                wakeLock.acquire(120 * 60 * 1000L)
-                // Background priority: the training threads (started by this one) inherit it,
-                // so the keyboard and other apps always come first
-                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Exception) { }
-                try {
-                    trainer.train()
-                } finally {
-                    wakeLock.release()
-                    trainer.close()
-                    try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT) } catch (_: Exception) { }
+            // Watches the screen (and the notification's Stop button) every second while training
+            // runs, and stops it after the current step if you start using the phone
+            var stopReason: String? = null
+            val watcher = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch {
+                while (true) {
+                    val why = when {
+                        isStopped -> "cancelled"
+                        phoneInUse() -> "the phone is in use"
+                        else -> null
+                    }
+                    if (why != null) { stopReason = why; trainer.requestStop(); break }
+                    kotlinx.coroutines.delay(1000)
                 }
             }
+            val ok = try {
+                withContext(Dispatchers.Default) {
+                    wakeLock.acquire(120 * 60 * 1000L)
+                    try {
+                        trainer.train()
+                    } finally {
+                        wakeLock.release()
+                        trainer.close()
+                    }
+                }
+            } finally {
+                watcher.cancel()
+            }
+            stopReason?.let { throw TrainingStoppedException(it) }
+            checkStillAllowed()
 
             if (!ok || !pending.isFile) {
                 PersonalisationStore.addRun(applicationContext, TrainingRunRecord(
@@ -372,6 +407,8 @@ fun scheduleTrainingWorkerImmediately(context: Context, model: ModelInfoLoader? 
     val workRequest = OneTimeWorkRequestBuilder<TrainingWorker>()
         .setInitialDelay(0, TimeUnit.SECONDS)
         .setInputData(androidx.work.workDataOf(KEY_MANUAL to true))
+        // Waits for the screen to be off: checks again every 5 minutes
+        .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 5L, TimeUnit.MINUTES)
         .addTag(WORKER_TAG)
         .build()
 

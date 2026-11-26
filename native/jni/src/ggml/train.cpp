@@ -1392,6 +1392,12 @@ void train_opt_callback(void * vdata, int accum_step, float * sched, bool * canc
     int n_batch = params->n_batch;
     int n_ctx = params->n_ctx;
 
+    if (params->callbacks.should_stop != nullptr && params->callbacks.should_stop(params->callbacks.userdata)) {
+        params->callbacks.stopped = true;
+        *cancel = true;
+        return;
+    }
+
     if (accum_step == 0) {
         // time measurement
         int64_t now = ggml_time_ms();
