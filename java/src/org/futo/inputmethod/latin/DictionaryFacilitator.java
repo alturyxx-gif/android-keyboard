@@ -177,6 +177,9 @@ public interface DictionaryFacilitator {
 
     boolean isValidSpellingWord(final String word);
 
+    /** Highest frequency (0..255) of [word] in any dictionary, or NOT_A_PROBABILITY. */
+    int getFrequency(final String word);
+
     boolean isValidSuggestionWord(final String word);
 
     boolean clearUserHistoryDictionary(final Context context);

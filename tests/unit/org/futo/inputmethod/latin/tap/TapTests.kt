@@ -320,3 +320,36 @@ class MissedSpaceSplitTest {
     }
     @Test fun prefersTheMostBalancedSplit() = assertEquals("won't go", split("won'tbgo"))
 }
+
+class FuzzySplitTest {
+    @Test fun editDistanceCountsSlips() {
+        assertEquals(1f, FuzzySplit.editDistance("helo", "hello"), 1e-6f)
+        assertEquals(1f, FuzzySplit.editDistance("teh", "the"), 1e-6f) // swapped letters count once
+        assertEquals(FuzzySplit.APOSTROPHE_COST, FuzzySplit.editDistance("im", "i'm"), 1e-6f)
+    }
+
+    /** A tiny fake dictionary engine: suggestions are the known words closest to what was typed */
+    private val known = mapOf("what" to 250, "time" to 240, "is" to 250, "it" to 250, "manager" to 200, "man" to 230, "age" to 210)
+    private fun engine(typed: String) = object : FuzzySplit.Engine {
+        override fun suggest(start: Int, end: Int, previousWord: String?): List<String> {
+            val t = typed.substring(start, end).lowercase()
+            return known.keys.sortedBy { FuzzySplit.editDistance(t, it) }.take(4)
+        }
+        override fun isWord(word: String) = word.lowercase() in known
+        override fun frequency(word: String) = known[word.lowercase()] ?: -1
+    }
+
+    @Test fun fixesBothWords() {
+        val r = FuzzySplit.find("whatbtiem", setOf('b', 'v', 'n', 'c'), engine("whatbtiem"), null)!!
+        assertEquals("what time", r.text)
+    }
+
+    @Test fun doesNotSplitAMisspelledLongWord() {
+        // "mannager" -> one change from "manager"; "man age" needs more
+        val r = FuzzySplit.find("mannager", setOf('b', 'v', 'n', 'c'), engine("mannager"), null)
+        assertTrue(r == null || !r.autocorrect)
+    }
+
+    @Test fun realWordsAreLeftAlone() =
+        assertNull(FuzzySplit.find("manager", setOf('n'), engine("manager"), null))
+}

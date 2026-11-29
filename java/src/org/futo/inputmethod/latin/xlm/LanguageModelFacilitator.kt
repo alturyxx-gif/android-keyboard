@@ -144,6 +144,8 @@ public class LanguageModelFacilitator(
     private val userDictionary = UserDictionaryObserver(context)
 
     @Volatile private var languageModel: LanguageModel? = null
+    /** Dictionary traversal session for the two-word correction (typing uses 0) */
+    private val SPLIT_SESSION_ID = 2
     data class PredictionInputValues(
         val composedData: ComposedData,
         val ngramContext: NgramContext,
@@ -426,7 +428,7 @@ public class LanguageModelFacilitator(
         if(trainingEnabled) {
             addInstantSuggestions(suggestionResults, typedWord, sentenceSoFar, protectTyped)
         }
-        if(!protectTyped) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar)
+        if(!protectTyped) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar, values)
 
         val suggestedWords = Suggest.obtainNonBatchedInputSuggestedWords(
             wordComposer,
@@ -463,22 +465,81 @@ public class LanguageModelFacilitator(
      * the typed word isn't a word but splits into two at such a letter, the two words become
      * the autocorrection (still only applied if autocorrect is on; undo with backspace as usual).
      */
-    private fun addMissedSpaceSplit(results: SuggestionResults, typedWord: String, sentenceSoFar: String) {
+    private fun addMissedSpaceSplit(results: SuggestionResults, typedWord: String, sentenceSoFar: String,
+                                    values: PredictionInputValues) {
         if(typedWord.length < 4) return
         try {
             if(RomanUrdu.isMostlyRomanUrdu("$sentenceSoFar $typedWord")) return
             if(PersonalisationStore.urduVocab.knows(typedWord)) return
-            val letters = org.futo.inputmethod.latin.tap.MissedSpaceSplit.splitLetters(keyboardSwitcher.keyboard)
+            val keyboard = keyboardSwitcher.keyboard
+            val letters = org.futo.inputmethod.latin.tap.MissedSpaceSplit.splitLetters(keyboard)
+            val top = results.maxOfOrNull { it.mScore } ?: 0
             val split = org.futo.inputmethod.latin.tap.MissedSpaceSplit.bestSplit(typedWord, letters) {
                 dictionaryFacilitator.isValidSpellingWord(it)
-            } ?: return
-            val top = results.maxOfOrNull { it.mScore } ?: 0
-            results.add(SuggestedWordInfo(split, "", maxOf(top, 0) + 1,
-                SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
-                null, 0, 0))
+            }
+            if (split != null) {
+                results.add(SuggestedWordInfo(split, "", maxOf(top, 0) + 1,
+                    SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
+                    null, 0, 0))
+                return
+            }
+            if (keyboard == null) return
+            // Mistakes in both words too ("helobthre"): correct each half with the dictionary
+            val engine = SplitEngine(typedWord, values.composedData, keyboard)
+            val prev = sentenceSoFar.trim().split(' ').lastOrNull { it.isNotBlank() }
+            val fuzzy = org.futo.inputmethod.latin.tap.FuzzySplit.find(typedWord, letters, engine, prev) ?: return
+            if (fuzzy.autocorrect) {
+                results.add(SuggestedWordInfo(fuzzy.text, "", maxOf(top, 0) + 1,
+                    SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
+                    null, 0, 0))
+            } else {
+                // A close call or not clearly better than one word: offered, never applied by itself
+                // Placed right after the top suggestion, so whatever autocorrect would have done stays
+                results.add(SuggestedWordInfo(fuzzy.text, "", top - 1, SuggestedWordInfo.KIND_CORRECTION, null, 0, 0))
+                fuzzy.alternative?.let {
+                    results.add(SuggestedWordInfo(it, "", top - 2, SuggestedWordInfo.KIND_CORRECTION, null, 0, 0))
+                }
+            }
         } catch(e: Exception) {
             Log.w(TAG, "Missed-space check failed", e)
         }
+    }
+
+    /** The dictionary engine for [FuzzySplit], using where you actually tapped each letter. */
+    private inner class SplitEngine(
+        private val typed: String,
+        private val composed: org.futo.inputmethod.latin.common.ComposedData,
+        private val keyboard: org.futo.inputmethod.keyboard.Keyboard,
+    ) : org.futo.inputmethod.latin.tap.FuzzySplit.Engine {
+        private val settingsForSuggestion = org.futo.inputmethod.latin.settings.SettingsValuesForSuggestion(
+            settings.current?.mBlockPotentiallyOffensive ?: true, false)
+        private val xs: IntArray
+        private val ys: IntArray
+        init {
+            val p = composed.mInputPointers
+            val cps = org.futo.inputmethod.latin.common.StringUtils.toCodePointArray(typed)
+            if (p.pointerSize == cps.size && typed.length == cps.size) {
+                xs = p.xCoordinates.copyOf(cps.size); ys = p.yCoordinates.copyOf(cps.size)
+            } else {
+                // No tap positions (e.g. a word picked up again later): use the key centres
+                val c = keyboard.getCoordinates(cps)
+                xs = IntArray(cps.size) { org.futo.inputmethod.latin.common.CoordinateUtils.xFromArray(c, it) }
+                ys = IntArray(cps.size) { org.futo.inputmethod.latin.common.CoordinateUtils.yFromArray(c, it) }
+            }
+        }
+
+        override fun suggest(start: Int, end: Int, previousWord: String?): List<String> {
+            val pointers = org.futo.inputmethod.latin.common.InputPointers(end - start)
+            for (i in start until end) pointers.addPointer(xs[i], ys[i], 0, 0)
+            val part = org.futo.inputmethod.latin.common.ComposedData(pointers, false, typed.substring(start, end))
+            val ctx = if (previousWord == null) NgramContext.EMPTY_PREV_WORDS_INFO
+                else NgramContext(NgramContext.WordInfo(previousWord))
+            return dictionaryFacilitator.getSuggestionResults(part, ctx, keyboard, settingsForSuggestion,
+                SPLIT_SESSION_ID, SuggestedWords.INPUT_STYLE_TYPING).map { it.mWord }
+        }
+
+        override fun isWord(word: String) = dictionaryFacilitator.isValidSpellingWord(word)
+        override fun frequency(word: String) = dictionaryFacilitator.getFrequency(word)
     }
 
     /**
