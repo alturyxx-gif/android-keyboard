@@ -12,6 +12,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(EXT_BUILD ON CACHE BOOL "" FORCE)
 set(ANDROID_ABI "host")
 find_package(JNI REQUIRED)
+# Position-independent so the same code can also go into a shared library (below)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_BINARY_DIR}/latinime)
 
@@ -57,3 +59,19 @@ add_executable(test_training_stop test_training_stop.cpp host_stubs.cpp ${JNI_RO
 target_include_directories(test_training_stop PRIVATE ${HOST_INCLUDES})
 target_compile_options(test_training_stop PRIVATE -w -include cstring)
 target_link_libraries(test_training_stop jni_latinime_common_static pthread)
+
+# Desktop build of libjni_latinime.so: lets JVM unit tests (e.g. SpellCheckerHostTest) run the
+# real dictionary + spell-checking code. Copy it into VOICE_HOST_LIB_DIR to use it.
+add_library(jni_latinime SHARED
+    ${JNI_ROOT}/src/jni_utils.cpp
+    ${JNI_ROOT}/org_futo_inputmethod_keyboard_ProximityInfo.cpp
+    ${JNI_ROOT}/org_futo_inputmethod_latin_BinaryDictionary.cpp
+    ${JNI_ROOT}/org_futo_inputmethod_latin_BinaryDictionaryUtils.cpp
+    ${JNI_ROOT}/org_futo_inputmethod_latin_DicTraverseSession.cpp
+    ${JNI_ROOT}/org_futo_inputmethod_latin_xlm_LanguageModel.cpp
+    ${JNI_ROOT}/org_futo_inputmethod_latin_xlm_AdapterTrainer.cpp
+    ${JNI_ROOT}/org_futo_inputmethod_latin_xlm_ModelInfoLoader.cpp
+    ${JNI_ROOT}/jni_common.cpp)
+target_include_directories(jni_latinime PRIVATE ${HOST_INCLUDES})
+target_compile_options(jni_latinime PRIVATE -w -include ${CMAKE_CURRENT_SOURCE_DIR}/host_prelude.h)
+target_link_libraries(jni_latinime jni_latinime_common_static pthread dl)

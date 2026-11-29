@@ -220,11 +220,12 @@ public final class AndroidSpellCheckerService extends SpellCheckerService
 
     private Keyboard createKeyboardForLocale(final Locale locale) {
         final String keyboardLayoutName = getKeyboardLayoutNameForLocale(locale);
-        final InputMethodSubtype subtype = AdditionalSubtypeUtils.createDummyAdditionalSubtype(
-                locale.toString(), keyboardLayoutName);
-        throw new UnsupportedOperationException("TODO: Implement");
-        //final KeyboardLayoutSet keyboardLayoutSet = createKeyboardSetForSpellChecker(subtype);
-        //return keyboardLayoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET);
+        return SpellCheckerKeyboard.create(this, locale, keyboardLayoutName);
+    }
+
+    /** Roman Urdu words and words you type often count as correct (custom build). */
+    public boolean isKnownPersonalWord(final String word) {
+        return SpellCheckerPersonalWords.isKnown(this, word);
     }
 
     /*private KeyboardLayoutSet createKeyboardSetForSpellChecker(final InputMethodSubtype subtype) {

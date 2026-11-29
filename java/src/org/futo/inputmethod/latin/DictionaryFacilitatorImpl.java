@@ -877,7 +877,11 @@ public class DictionaryFacilitatorImpl implements DictionaryFacilitator {
             }
         }
 
-        if(DictionaryFacilitatorImpl.swipeDecoderDictionary != null) {
+        // The swipe engine only answers swipes and next-word predictions; for a typed word it
+        // returns nothing. Skip it then, so the spell checker (same process, its own small
+        // keyboard) never replaces the swipe engine's keyboard layout.
+        final boolean swipeEngineRelevant = composedData.mIsBatchMode || composedData.mTypedWord.isEmpty();
+        if(swipeEngineRelevant && DictionaryFacilitatorImpl.swipeDecoderDictionary != null) {
             SwipeDecoderDictionary.updateKeyboard(keyboard);
             updateSwipeLayoutAndDictsIfNeeded(Settings.getInstance().getCurrent(), keyboard);
 

@@ -193,6 +193,7 @@ public abstract class AndroidWordLevelSpellCheckerSession extends Session {
         // If the word is in there as is, then it's in the dictionary. If not, we'll test lower
         // case versions, but only if the word is not already all-lower case or mixed case.
         if (mService.isValidWord(mLocale, text)) return true;
+        if (mService.isKnownPersonalWord(text)) return true;
         if (StringUtils.CAPITALIZE_NONE == capitalizeType) return false;
 
         // If we come here, we have a capitalized word (either First- or All-).
@@ -275,9 +276,10 @@ public abstract class AndroidWordLevelSpellCheckerSession extends Session {
             final Keyboard keyboard = mService.getKeyboardForLocale(mLocale);
             if (null == keyboard) {
                 Log.w(TAG, "onGetSuggestionsInternal() : No keyboard for locale: " + mLocale);
-                // If there is no keyboard for this locale, don't do any spell-checking.
+                // Without a keyboard there are no suggestions, but the word is still not in
+                // the dictionary: underline it rather than silently passing it
                 return AndroidSpellCheckerService.getNotInDictEmptySuggestions(
-                        false /* reportAsTypo */);
+                        true /* reportAsTypo */);
             }
 
             final WordComposer composer = new WordComposer();
@@ -286,8 +288,11 @@ public abstract class AndroidWordLevelSpellCheckerSession extends Session {
             coordinates = keyboard.getCoordinates(codePoints);
             composer.setComposingWord(codePoints, coordinates);
             // TODO: Don't gather suggestions if the limit is <= 0 unless necessary
+            // Word-level checks have no sentence context (null), which the suggestion code
+            // can't take: it threw, and every misspelled word was silently reported as fine
             final SuggestionResults suggestionResults = mService.getSuggestionResults(
-                    mLocale, composer.getComposedDataSnapshot(), ngramContext, keyboard);
+                    mLocale, composer.getComposedDataSnapshot(),
+                    ngramContext != null ? ngramContext : NgramContext.EMPTY_PREV_WORDS_INFO, keyboard);
             final Result result = getResult(capitalizeType, mLocale, suggestionsLimit,
                     mService.getRecommendedThreshold(), text, suggestionResults);
             if (DebugFlags.DEBUG_ENABLED) {
@@ -326,7 +331,7 @@ public abstract class AndroidWordLevelSpellCheckerSession extends Session {
         }
     }
 
-    private static final class Result {
+    /* package for test */ static final class Result {
         public final String[] mSuggestions;
         public final boolean mHasRecommendedSuggestions;
         public Result(final String[] gatheredSuggestions, final boolean hasRecommendedSuggestions) {
@@ -335,7 +340,7 @@ public abstract class AndroidWordLevelSpellCheckerSession extends Session {
         }
     }
 
-    private static Result getResult(final int capitalizeType, final Locale locale,
+    /* package for test */ static Result getResult(final int capitalizeType, final Locale locale,
             final int suggestionsLimit, final float recommendedThreshold, final String originalText,
             final SuggestionResults suggestionResults) {
         if (suggestionResults.isEmpty() || suggestionsLimit <= 0) {
