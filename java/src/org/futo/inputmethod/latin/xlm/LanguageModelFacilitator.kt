@@ -144,6 +144,8 @@ public class LanguageModelFacilitator(
     private val userDictionary = UserDictionaryObserver(context)
 
     @Volatile private var languageModel: LanguageModel? = null
+    /** Both words of an exact split must be at least this common (0..255) to autocorrect */
+    private val MIN_SPLIT_WORD_FREQUENCY = 100
     /** Dictionary traversal session for the two-word correction (typing uses 0) */
     private val SPLIT_SESSION_ID = 2
     data class PredictionInputValues(
@@ -471,6 +473,10 @@ public class LanguageModelFacilitator(
         try {
             if(RomanUrdu.isMostlyRomanUrdu("$sentenceSoFar $typedWord")) return
             if(PersonalisationStore.urduVocab.knows(typedWord)) return
+            // Words you've typed and kept before ("tryna", "usenet") are never split
+            if(maxOf(PersonalisationStore.memory.count(typedWord), PersonalisationStore.memory.count(typedWord.lowercase())) >= 2) return
+            // "indian" is a word: the dictionary has it as "Indian"
+            if(dictionaryFacilitator.isValidSpellingWord(typedWord.replaceFirstChar { it.uppercaseChar() })) return
             val keyboard = keyboardSwitcher.keyboard
             val letters = org.futo.inputmethod.latin.tap.MissedSpaceSplit.splitLetters(keyboard)
             val top = results.maxOfOrNull { it.mScore } ?: 0
@@ -478,9 +484,18 @@ public class LanguageModelFacilitator(
                 dictionaryFacilitator.isValidSpellingWord(it)
             }
             if (split != null) {
-                results.add(SuggestedWordInfo(split, "", maxOf(top, 0) + 1,
-                    SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
-                    null, 0, 0))
+                // Autocorrect only when both words are common ("use et", "wat hint", "dooms
+                // rolling" were wrong): otherwise just offer it
+                val common = split.split(' ').all { w ->
+                    w.length == 1 || dictionaryFacilitator.getFrequency(w) >= MIN_SPLIT_WORD_FREQUENCY
+                }
+                if (common) {
+                    results.add(SuggestedWordInfo(split, "", maxOf(top, 0) + 1,
+                        SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
+                        null, 0, 0))
+                } else {
+                    results.add(SuggestedWordInfo(split, "", top - 1, SuggestedWordInfo.KIND_CORRECTION, null, 0, 0))
+                }
                 return
             }
             if (keyboard == null) return
