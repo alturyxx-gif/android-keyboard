@@ -215,6 +215,25 @@ object PersonalisationStore {
         } catch (e: Exception) { Log.w(TAG, "Could not save model check", e) }
     }
 
+    private fun autoFile(context: Context) = File(dir(context), "auto_strength.txt")
+
+    /** Automatic strength factor (0..1) applied on top of your setting, from the daily checks */
+    fun autoStrength(context: Context): Float = try {
+        autoFile(context).takeIf { it.isFile }?.readText()?.trim()?.toFloat() ?: 1f
+    } catch (e: Exception) { 1f }
+
+    /** Updates the automatic strength after a new daily check; returns true if it changed. */
+    fun updateAutoStrength(context: Context): Boolean {
+        val checks = modelChecks(context).mapNotNull { it["timesMoreLikely"]?.toDoubleOrNull() }
+        val old = autoStrength(context)
+        val new = AutoStrength.next(old, checks)
+        if (new == old) return false
+        try { autoFile(context).writeText(new.toString()) } catch (_: Exception) { }
+        return true
+    }
+
+    fun resetAutoStrength(context: Context) { autoFile(context).delete() }
+
     fun modelChecks(context: Context): List<Map<String, String>> = try {
         checksFile(context).takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.map { line ->
             json.decodeFromString(kotlinx.serialization.builtins.MapSerializer(

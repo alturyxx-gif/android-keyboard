@@ -210,6 +210,18 @@ fun PersonalisationScreen(navController: NavHostController) {
                             "(${checks.size} check(s) so far).")
                 }
             }
+            val auto = remember(refresh) { PersonalisationStore.autoStrength(context) }
+            if (auto < 1f) {
+                Tip(if (auto <= 0f) "Your personal adjustment is switched off automatically: it made your new words less likely " +
+                        "in the last daily checks. It comes back when a check shows it helping (or reset below)."
+                    else "Your personal adjustment is automatically at ${(auto * 100).roundToInt()}% of the strength above, " +
+                        "because the daily checks showed it making your new words less likely.")
+                OutlinedButton(modifier = Modifier.padding(horizontal = 16.dp), onClick = {
+                    PersonalisationStore.resetAutoStrength(context)
+                    scope.launch { ModelPaths.signalReloadModels() }
+                    refresh++
+                }) { Text("Reset automatic strength") }
+            }
 
             ScreenTitle("Training runs")
             if (runs.isEmpty()) {

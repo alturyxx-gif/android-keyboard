@@ -63,7 +63,9 @@ object TapKeyResolver {
         if (keys.size < 10) return baseKey
         // Only for keyboards made of plain lower/upper-case letters keys (not symbols pages)
         val params = TapDecision.Params(strength = TapPredictor.strength * TapKeyFeedback.strengthMultiplier())
-        val r = TapDecision.contextRule(keys, x.toFloat(), y.toFloat(), snap.probs, TapPredictor.touchModel(context), params, spaceBox)
+        // No missed-space correction in search, URL and email-address fields
+        val space = if (InputRules.allowsSplits(TapRecording.currentField())) spaceBox else null
+        val r = TapDecision.contextRule(keys, x.toFloat(), y.toFloat(), snap.probs, TapPredictor.touchModel(context), params, space)
             ?: return baseKey
         lastOurs = r.letter; lastProbs = snap.probs
         val chosen = (if (r.letter == ' ') spaceKey else keyByLetter[r.letter]) ?: return baseKey

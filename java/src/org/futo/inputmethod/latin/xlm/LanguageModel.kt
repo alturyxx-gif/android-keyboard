@@ -103,8 +103,11 @@ class LanguageModel(
         // so it can be reset, rolled back or weakened without touching the base model.
         val adapter = adapterOverride ?: PersonalAdapterFiles.activeAdapter(modelInfoLoader.path)
         // The slider's strength, times the multiplier the quality check settled on for this adapter
+        // Normal use also applies the automatic strength from the daily checks; checks and
+        // training evaluations (which pass a multiplier) measure without it
         val strength = applicationContext.getSetting(PersonalisationStrength) *
-                (adapterScaleMultiplier ?: adapter?.let { PersonalAdapterFiles.scaleMultiplier(it) } ?: 1f)
+                (adapterScaleMultiplier ?: ((adapter?.let { PersonalAdapterFiles.scaleMultiplier(it) } ?: 1f) *
+                        org.futo.inputmethod.latin.xlm.personal.PersonalisationStore.autoStrength(applicationContext)))
         val useAdapter = !forceNoAdapter && adapter != null && adapter.isFile && strength > 0.0f
                 && (adapterOverride != null || applicationContext.getSetting(org.futo.inputmethod.latin.uix.USE_TRANSFORMER_FINETUNING))
         val threads = threadsOverride ?: applicationContext.getSetting(TypingModelThreads).coerceIn(1, 3)

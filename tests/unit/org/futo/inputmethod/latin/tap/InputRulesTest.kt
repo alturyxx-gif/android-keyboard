@@ -1,0 +1,150 @@
+package org.futo.inputmethod.latin.tap
+
+import org.futo.inputmethod.latin.common.Constants
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class InputRulesTest {
+    @Test fun layoutAndPanelKeysKeepTheUndo() {
+        for (k in listOf(Constants.CODE_SHIFT, Constants.CODE_SWITCH_ALPHA_SYMBOL, Constants.CODE_EMOJI,
+                Constants.CODE_TO_NUMBER_LAYOUT, Constants.CODE_TO_ALT_0_LAYOUT, Constants.CODE_TO_ALPHA_0_LAYOUT,
+                Constants.CODE_ALPHA_FROM_EMOJI, Constants.CODE_SYMBOL_SHIFT)) assertTrue("$k", InputRules.keepsUndo(k))
+        // Typing, deleting, enter end it
+        for (k in listOf('a'.code, ' '.code, Constants.CODE_DELETE, Constants.CODE_ENTER)) assertFalse("$k", InputRules.keepsUndo(k))
+    }
+
+    @Test fun onlyActionsThatOpenAPanelKeepTheUndo() {
+        val old = InputRules.actionOpensPanel
+        try {
+            InputRules.actionOpensPanel = { it == 3 } // e.g. emoji opens a panel; others edit text
+            assertTrue(InputRules.keepsUndo(Constants.CODE_ACTION_0 + 3))
+            assertFalse(InputRules.keepsUndo(Constants.CODE_ACTION_0 + 4))
+        } finally { InputRules.actionOpensPanel = old }
+    }
+
+    @Test fun commandsAndTags() {
+        for (c in "$!/.?;>@#:%&+=~^|") assertTrue("$c", InputRules.startsCommand(c.code))
+        // After these, words are corrected as usual
+        for (c in " (\"'*_-[{\n") assertFalse("'$c'", InputRules.startsCommand(c.code))
+        assertFalse(InputRules.startsCommand(-1)) // start of the field
+        assertFalse(InputRules.startsCommand('a'.code))
+    }
+
+    @Test fun numbersAreLeftOutOfTheSentence() {
+        assertEquals(listOf("meet", "at", "pm"), InputRules.withoutNumbers(listOf("meet", "at", "5", "pm")))
+        assertEquals(listOf("the", "floor"), InputRules.withoutNumbers(listOf("the", "2nd", "floor")))
+        assertTrue(InputRules.hasDigit("1080p")); assertFalse(InputRules.hasDigit("hello"))
+    }
+
+    @Test fun slangProtection() {
+        assertTrue(InputRules.protectSlang(typedCount = 22, correctionCount = 0))   // wtf
+        assertTrue(InputRules.protectSlang(typedCount = 8, correctionCount = 3))    // tryna vs "try a"
+        assertFalse(InputRules.protectSlang(typedCount = 57, correctionCount = 600)) // im vs I'm: keep correcting
+        assertFalse(InputRules.protectSlang(typedCount = 1, correctionCount = 0))   // typed once: still a typo
+    }
+
+    @Test fun fieldRules() {
+        assertTrue(InputRules.allowsSplits("message")); assertTrue(InputRules.allowsSplits(null))
+        assertFalse(InputRules.allowsSplits("search")); assertFalse(InputRules.allowsSplits("url"))
+        assertTrue(InputRules.allowsAutocorrect("search"))
+        assertFalse(InputRules.allowsAutocorrect("url")); assertFalse(InputRules.allowsAutocorrect("email address"))
+    }
+
+    @Test fun typingADigitStopsPredictingAhead() {
+        val t = TouchAheadTracker { 0L }
+        t.onInput("meet at", "a")
+        assertEquals(TouchAheadTracker.Down.None, t.onTouch('5'))
+    }
+}
+
+class FirstLetterTest {
+    @Test fun yourHabitsLeadTheFirstLetter() {
+        // After "see" you usually type "you"
+        val p = LetterMix.firstLetter(null, listOf("you" to 9, "ya" to 3, "the" to 1))!!
+        assertEquals(27, p.size)
+        assertEquals(0f, p[26], 0f) // no "word finished" for a first letter
+        assertTrue(p['y' - 'a'] > p['t' - 'a'] && p['t' - 'a'] > p['q' - 'a'])
+        assertTrue("made less sure", p['y' - 'a'] < 0.6f)
+    }
+
+    @Test fun tooFewTimesUsesTheModelOnly() {
+        val lm = FloatArray(27) { if (it == 'h' - 'a') 0.5f else 0.02f }
+        val p = LetterMix.firstLetter(lm, listOf("you" to 1))!!
+        val top = (0 until 26).maxBy { p[it] }
+        assertEquals('h' - 'a', top)
+    }
+
+    @Test fun nothingKnown() = org.junit.Assert.assertNull(LetterMix.firstLetter(null, emptyList()))
+}
+
+class RecentAutocorrectionsTest {
+    @Test fun offersWhatYouTyped() {
+        val r = RecentAutocorrections; r.clear()
+        r.onAutocorrected("long", "omg", "so")
+        r.onAutocorrected("I'm", "im", null)
+        assertEquals("omg", r.originalFor("long", "so"))
+        assertEquals("omg", r.originalFor("Long", null))
+        org.junit.Assert.assertNull(r.originalFor("long", "the"))   // different place in the text
+        assertEquals("im", r.originalFor("I'm", "and"))
+        org.junit.Assert.assertNull(r.originalFor("hello", null))
+    }
+
+    @Test fun revertedOnesAreForgottenAndOnlyTheLast50Kept() {
+        val r = RecentAutocorrections; r.clear()
+        r.onAutocorrected("wad", "wyd", null); r.onReverted()
+        org.junit.Assert.assertNull(r.originalFor("wad", null))
+        (0 until 60).forEach { r.onAutocorrected("w$it", "t$it", null) }
+        org.junit.Assert.assertNull(r.originalFor("w5", null))
+        assertEquals("t59", r.originalFor("w59", null))
+        r.onAutocorrected("same", "same", null) // not an autocorrection
+        org.junit.Assert.assertNull(r.originalFor("same", null))
+    }
+}
+
+class RomanUrduTest {
+    private val R = org.futo.inputmethod.latin.xlm.grammar.RomanUrdu
+
+    @Test fun spellingVariants() {
+        assertTrue("nai" in R.variantsOf("nahi")); assertTrue("nhi" in R.variantsOf("NAHI"))
+        assertTrue("achha" in R.variantsOf("acha"))
+        // different words stay different; English words aren't pulled in
+        assertFalse("ki" in R.variantsOf("ko")); assertEquals(setOf("me"), R.variantsOf("me"))
+        assertFalse("or" in R.variantsOf("aur")); assertFalse("main" in R.variantsOf("mein"))
+        assertEquals(setOf("hello"), R.variantsOf("hello"))
+    }
+
+    @Test fun yourSpellingIsOfferedAndVariantsAreKnown() {
+        val v = org.futo.inputmethod.latin.xlm.personal.RomanUrduVocabulary()
+        repeat(5) { v.learn("nahi") }; repeat(2) { v.learn("nai") }
+        assertEquals("nahi", v.preferredSpelling("nhi"))
+        assertEquals("nahi", v.preferredSpelling("nai"))
+        org.junit.Assert.assertNull(v.preferredSpelling("nahi")) // already your spelling
+        assertTrue(v.knows("nhi"))
+    }
+
+    @Test fun urduKeyBoostingUsesUrduWords() {
+        val p = LetterMix.fromWords(listOf("nahi" to 6, "nazar" to 1), "na")!!
+        assertEquals(27, p.size)
+        assertTrue(p['h' - 'a'] > p['z' - 'a'] && p['z' - 'a'] > p['q' - 'a'])
+        org.junit.Assert.assertNull(LetterMix.fromWords(listOf("na" to 3), "na"))
+    }
+}
+
+class MissingSpaceSplitTest {
+    private val known = mapOf("i" to 250, "will" to 220, "also" to 200, "imma" to 120, "will's" to 10)
+    private fun engine(typed: String) = object : FuzzySplit.Engine {
+        override fun suggest(start: Int, end: Int, previousWord: String?): List<String> {
+            val t = typed.substring(start, end).lowercase()
+            return known.keys.sortedBy { FuzzySplit.editDistance(t, it) }.take(3)
+        }
+        override fun isWord(word: String) = word.lowercase() in known
+        override fun frequency(word: String) = known[word.lowercase()] ?: -1
+    }
+
+    @Test fun findsALeftOutSpace() {
+        val r = FuzzySplit.find("alsoimma", setOf('b', 'v', 'n', 'c'), engine("alsoimma"), null)!!
+        assertEquals("also imma", r.text)
+    }
+}

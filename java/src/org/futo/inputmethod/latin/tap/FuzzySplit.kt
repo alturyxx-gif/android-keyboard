@@ -24,6 +24,8 @@ object FuzzySplit {
         /** Spelling suggestions for typed[start, end), best first. */
         fun suggest(start: Int, end: Int, previousWord: String?): List<String>
         fun isWord(word: String): Boolean
+        /** True while the whole typed text could still become a dictionary word ("beautif") */
+        fun couldContinue(): Boolean = false
         /** Word frequency 0..255 (negative if unknown) */
         fun frequency(word: String): Int
     }
@@ -59,7 +61,10 @@ object FuzzySplit {
 
         // All ways to read the text as 2..MAX_WORDS words, keeping the two cheapest distinct ones
         val found = ArrayList<Seg>()
-        segment(lower, 0, previousWord, MAX_WORDS - 1, letters, engine, HashMap(), found, emptyList(), 0f, 0f)
+        // While you're still in the middle of a real word, don't look for left-out spaces (it would
+        // run on almost every key press); it's checked once the letters stop matching any word
+        val omissionAllowed = ALLOW_MISSING_SPACE && !engine.couldContinue()
+        segment(lower, 0, previousWord, MAX_WORDS - 1, letters, engine, HashMap(), found, emptyList(), 0f, 0f, !omissionAllowed)
         val ranked = found.filter { it.words.size >= 2 }.sortedBy { it.cost }.distinctBy { it.words.joinToString(" ") }
         val best = ranked.firstOrNull() ?: return null
         // Too far from what was typed to be a believable fix
@@ -80,7 +85,7 @@ object FuzzySplit {
      */
     private fun segment(lower: String, start: Int, prev: String?, splitsLeft: Int, letters: Set<Char>, engine: Engine,
                         cache: HashMap<String, List<Pair<String, Float>>>, out: MutableList<Seg>,
-                        words: List<String>, cost: Float, edits: Float) {
+                        words: List<String>, cost: Float, edits: Float, omissionUsed: Boolean = false) {
         fun options(s: Int, e: Int, p: String?, n: Int): List<Pair<String, Float>> =
             cache.getOrPut("$s:$e:$p") { ranked(engine, lower.substring(s, e), engine.suggest(s, e, p)) }.take(n)
         // The rest as one last word (only when it's not the whole text: that's the single-word case)
@@ -97,10 +102,30 @@ object FuzzySplit {
             // A few corrections for this word (more for the first, where there's least context)
             for ((w, c) in options(start, i, prev, if (start == 0) 3 else 2)) {
                 segment(lower, i + 1, w, splitsLeft - 1, letters, engine, cache, out,
-                    words + w, cost + c + SPACE_COST, edits + editDistance(piece, w.lowercase()) + 1)
+                    words + w, cost + c + SPACE_COST, edits + editDistance(piece, w.lowercase()) + 1, omissionUsed)
+            }
+        }
+        // At most one left-out space per typed piece (keeps it fast)
+        if (!ALLOW_MISSING_SPACE || omissionUsed) return
+        // Space left out entirely ("iwill", "alsoimma"): only where one side is already a real word,
+        // which keeps it to a few dictionary lookups
+        for (i in start + 1 until lower.length - 1) {
+            val piece = lower.substring(start, i)
+            if (piece.length < 2 && piece != "a" && piece != "i") continue
+            if (lower.length - i < 2) continue
+            val pieceIsWord = engine.isWord(piece) || (piece == "i")
+            if (!pieceIsWord && !engine.isWord(lower.substring(i))) continue
+            for ((w, c) in options(start, i, prev, if (pieceIsWord) 1 else 2)) {
+                segment(lower, i, w, splitsLeft - 1, letters, engine, cache, out,
+                    words + w, cost + c + MISSING_SPACE_COST, edits + editDistance(piece, w.lowercase()) + 1, true)
             }
         }
     }
+
+    /** Also split where the space was left out entirely (not typed as a letter) */
+    var ALLOW_MISSING_SPACE = true
+    /** A left-out space counts as this many changes */
+    var MISSING_SPACE_COST = 1.5f
 
     /** Letters you may get wrong in a two-word typo, including the space */
     fun maxEdits(length: Int) = 1 + ceil(length / 4.0).toInt()

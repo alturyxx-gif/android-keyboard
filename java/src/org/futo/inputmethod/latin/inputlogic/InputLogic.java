@@ -703,9 +703,10 @@ public final class InputLogic {
             mWordBeingCorrectedByCursor = getWordAtCursor(
                    settingsValues, currentKeyboardScriptId);
         }
-        if (!inputTransaction.didAutoCorrect() && processedEvent.mKeyCode != Constants.CODE_SHIFT
-                && processedEvent.mKeyCode != Constants.CODE_CAPSLOCK
-                && processedEvent.mKeyCode != Constants.CODE_SWITCH_ALPHA_SYMBOL)
+        // Switching layouts or opening a panel (emoji, symbols, numbers, clipboard...) keeps the
+        // last autocorrection undoable; typing, inserting or moving the cursor ends it
+        if (!inputTransaction.didAutoCorrect()
+                && !org.futo.inputmethod.latin.tap.InputRules.keepsUndo(processedEvent.mKeyCode))
             mLastComposedWord.deactivate();
         if (Constants.CODE_DELETE != processedEvent.mKeyCode) {
             mEnteredText = null;
@@ -739,6 +740,8 @@ public final class InputLogic {
         if(settingsValues.mUseDictionaryKeyBoosting
                 // text field must allow autocorrection
                 && settingsValues.mAutoCorrectionEnabledPerTextFieldSettings
+                // not in commands/tags ("$wa") or words with numbers ("2nd", "1080p")
+                && !mWordComposer.isAttachedToNonWord() && !mWordComposer.hasDigits()
                 // previous codepoint must have been a word codepoint (i.e. exclude boosting after backspace or symbols)
                 && wasWordCodePoint
                 // not with a screen reader's explore-by-touch (TalkBack): moving key areas would
@@ -766,6 +769,8 @@ public final class InputLogic {
                     !settingsValues.mUseDictionaryKeyBoosting ? "Smart key-hit detection is off (Text Prediction settings)"
                     : !settingsValues.mAutoCorrectionEnabledPerTextFieldSettings ? "this app's text field asks for no autocorrect"
                     : AccessibilityUtils.getInstance().isTouchExplorationEnabled() ? "a screen reader (explore by touch) is on"
+                    : (composing && mWordComposer.isAttachedToNonWord()) ? "a command, tag or number (no key boosting)"
+                    : (composing && mWordComposer.hasDigits()) ? "a word with numbers (no key boosting)"
                     : !(composing || atWordStart) ? "not in a word"
                     : null;
             org.futo.inputmethod.latin.tap.TapPredictor.onInput(mImeHelper.getContext(), prefix, prevWords,
@@ -1192,6 +1197,11 @@ public final class InputLogic {
             resetComposingState(false /* alsoResetLastComposedWord */);
             // If we are touching a number, mark it as attached to a non-word
             if(mConnection.isCursorTouchingNumber()) {
+                mWordComposer.markAttachedToNonWord();
+            }
+            // A word right after a command/tag symbol ("$wa", "!play", "/ban", "@name"): never
+            // autocorrected or split, no key boosting (suggestions still show)
+            if(org.futo.inputmethod.latin.tap.InputRules.startsCommand(mConnection.getCodePointBeforeCursor())) {
                 mWordComposer.markAttachedToNonWord();
             }
         }

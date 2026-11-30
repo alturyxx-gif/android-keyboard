@@ -426,16 +426,26 @@ public class LanguageModelFacilitator(
         val typedWord = values.composedData.mTypedWord
         val sentenceSoFar = values.ngramContext.fullContext.trim().lines().lastOrNull() ?: ""
         val protectTyped = trainingEnabled && typedWord.isNotEmpty()
-                && PersonalisationStore.urduVocab.shouldProtect(typedWord, sentenceSoFar)
+                && (PersonalisationStore.urduVocab.shouldProtect(typedWord, sentenceSoFar) || isYourSlang(typedWord, suggestionResults))
         if(trainingEnabled) {
             addInstantSuggestions(suggestionResults, typedWord, sentenceSoFar, protectTyped)
         }
         if(!protectTyped) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar, values)
+        // Tapping a word you typed earlier that autocorrect changed: offer what you typed first
+        // (a word picked up again is never autocorrected, so this only shows it)
+        if(inputLogic.mWordComposer.isResumed && typedWord.isNotEmpty()) {
+            val prev = sentenceSoFar.trim().split(' ').lastOrNull { it.isNotBlank() }
+            org.futo.inputmethod.latin.tap.RecentAutocorrections.originalFor(typedWord, prev)?.let { original ->
+                val top = suggestionResults.maxOfOrNull { it.mScore } ?: 0
+                suggestionResults.add(SuggestedWordInfo(original, "", top + 1, SuggestedWordInfo.KIND_CORRECTION, null, 0, 0))
+            }
+        }
 
         val suggestedWords = Suggest.obtainNonBatchedInputSuggestedWords(
             wordComposer,
             values.inputStyle,
-            settingsValues.mAutoCorrectionEnabledPerUserSettings && !protectTyped,
+            settingsValues.mAutoCorrectionEnabledPerUserSettings && !protectTyped
+                    && org.futo.inputmethod.latin.tap.InputRules.allowsAutocorrect(org.futo.inputmethod.latin.tap.TapRecording.currentField()),
             -1,
             locale,
             suggestionResults,
@@ -463,6 +473,20 @@ public class LanguageModelFacilitator(
     }
 
     /**
+     * Words you've kept as typed (wtf, nah, tryna...) aren't autocorrected, unless you accept the
+     * correction more often ("im" -> "I'm" keeps working). See [InputRules.protectSlang].
+     */
+    private fun isYourSlang(typedWord: String, results: SuggestionResults): Boolean {
+        if (typedWord.length < 2) return false
+        val memory = PersonalisationStore.memory
+        val typedCount = maxOf(memory.count(typedWord), memory.count(typedWord.lowercase()))
+        if (typedCount < org.futo.inputmethod.latin.tap.InputRules.MIN_KEPT) return false
+        val correction = results.firstOrNull { !it.mWord.equals(typedWord, ignoreCase = true) }?.mWord ?: return false
+        val correctionCount = maxOf(memory.count(correction), memory.count(correction.lowercase()))
+        return org.futo.inputmethod.latin.tap.InputRules.protectSlang(typedCount, correctionCount)
+    }
+
+    /**
      * "hellobthere" -> "hello there": a letter above the space bar typed instead of space. When
      * the typed word isn't a word but splits into two at such a letter, the two words become
      * the autocorrection (still only applied if autocorrect is on; undo with backspace as usual).
@@ -471,6 +495,9 @@ public class LanguageModelFacilitator(
                                     values: PredictionInputValues) {
         if(typedWord.length < 4) return
         try {
+            // Not for commands/tags ("$wa") or in search, URL and email-address fields
+            if(inputLogic.mWordComposer.isAttachedToNonWord) return
+            if(!org.futo.inputmethod.latin.tap.InputRules.allowsSplits(org.futo.inputmethod.latin.tap.TapRecording.currentField())) return
             if(RomanUrdu.isMostlyRomanUrdu("$sentenceSoFar $typedWord")) return
             if(PersonalisationStore.urduVocab.knows(typedWord)) return
             // Words you've typed and kept before ("tryna", "usenet") are never split
@@ -555,6 +582,7 @@ public class LanguageModelFacilitator(
 
         override fun isWord(word: String) = dictionaryFacilitator.isValidSpellingWord(word)
         override fun frequency(word: String) = dictionaryFacilitator.getFrequency(word)
+        override fun couldContinue() = try { dictionaryFacilitator.getValidNextCodePoints(composed).isNotEmpty() } catch (e: Exception) { false }
     }
 
     /**
@@ -597,6 +625,8 @@ public class LanguageModelFacilitator(
                 add(w, score)
             }
         } else {
+            // Roman Urdu: the spelling you use most of this word ("nhi" -> "nahi"), offered, never applied
+            if (urdu) PersonalisationStore.urduVocab.preferredSpelling(typedWord)?.let { add(it, second - 1) }
             val completions = if(urdu) {
                 PersonalisationStore.urduVocab.completions(typedWord, 2)
             } else {

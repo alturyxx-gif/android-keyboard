@@ -66,6 +66,21 @@ class FuzzySplitHostTest {
         return out
     }
 
+    /** Two words with the space left out, with 0-1 slips ("iwill", "alsoimma") */
+    private fun missingSpaceCases(host: HostDictionary): List<Case> {
+        val r = Random(21)
+        val ws = words(text)
+        val out = ArrayList<Case>()
+        for (i in 0 until ws.size - 1) {
+            val a = ws[i]; val b = ws[i + 1]
+            if (a.length + b.length < 5 || r.nextInt(3) != 0) continue
+            val typed = (if (r.nextBoolean()) slip(a, r) else a) + (if (r.nextBoolean()) slip(b, r) else b)
+            if (host.isValid(typed)) continue
+            out.add(Case(typed, "$a $b", ws.getOrNull(i - 1)))
+        }
+        return out
+    }
+
     /** Single long words with slips that contain c/v/b/n: must stay one word */
     private fun decoys(host: HostDictionary): List<Case> {
         val r = Random(11)
@@ -81,6 +96,12 @@ class FuzzySplitHostTest {
         override fun suggest(start: Int, end: Int, previousWord: String?) = host.suggest(typed.substring(start, end), previousWord).map { it.first }
         override fun isWord(word: String) = host.isValid(word)
         override fun frequency(word: String) = host.dict.getFrequency(word)
+        override fun couldContinue(): Boolean {
+            val xy = host.centres(typed); val n = typed.length
+            val ptrs = org.futo.inputmethod.latin.common.InputPointers(n)
+            for (i in 0 until n) ptrs.addPointer(org.futo.inputmethod.latin.common.CoordinateUtils.xFromArray(xy, i), org.futo.inputmethod.latin.common.CoordinateUtils.yFromArray(xy, i), 0, 0)
+            return host.dict.getNextValidCodePoints(org.futo.inputmethod.latin.common.ComposedData(ptrs, false, typed))?.isNotEmpty() == true
+        }
     }
 
     private fun singleBest(host: HostDictionary, c: Case): String? = host.suggest(c.typed, c.prev).firstOrNull()?.first
@@ -120,7 +141,7 @@ class FuzzySplitHostTest {
         val report = StringBuilder("Two words joined by b/v/n with 0-2 slips each: ${pairs.size} cases; misspelled single words: ${decoys.size}\n")
 
         // Tuning grid (printed), then the chosen settings
-        for (rank in listOf(0f, 0.25f, 0.5f, 1f)) for (close in listOf(0.5f, 1f)) {
+        for (rank in listOf(0.25f)) for (close in listOf(1f)) {
             val scale = 60f; val margin = 0.5f
             FuzzySplit.FREQ_SCALE = scale; FuzzySplit.AUTO_MARGIN = margin; FuzzySplit.CLOSE_CALL = close; FuzzySplit.RANK_COST = rank
             val s = evaluate(host, pairs, decoys)
@@ -128,6 +149,16 @@ class FuzzySplitHostTest {
                     "right shown ${s.inTop2}, single words split ${s.decoySplit}\n")
         }
         FuzzySplit.FREQ_SCALE = 60f; FuzzySplit.AUTO_MARGIN = 0.5f; FuzzySplit.CLOSE_CALL = 1f; FuzzySplit.RANK_COST = 0.25f
+        // Missing spaces (no letter in between): with and without the new rule
+        val missing = missingSpaceCases(host)
+        for (allow in listOf(false, true)) for (mc in if (allow) listOf(1.5f) else listOf(1.5f)) {
+            FuzzySplit.ALLOW_MISSING_SPACE = allow; FuzzySplit.MISSING_SPACE_COST = mc
+            val sb = evaluate(host, pairs, decoys)
+            val sm = evaluate(host, missing, emptyList())
+            report.append("  missing-space rule ${if (allow) "on, cost $mc" else "off"}: left-out spaces (${missing.size}) right autocorrected ${sm.autoRight}, " +
+                    "shown ${sm.inTop2}, wrong ${sm.autoWrong} | b/v/n cases right ${sb.autoRight}, wrong ${sb.autoWrong}, shown ${sb.inTop2} | single words split ${sb.decoySplit}\n")
+        }
+        FuzzySplit.ALLOW_MISSING_SPACE = true; FuzzySplit.MISSING_SPACE_COST = 1.5f
         val t0 = System.nanoTime()
         val s = evaluate(host, pairs, decoys, report)
         val msPer = (System.nanoTime() - t0) / 1e6 / (pairs.size + decoys.size)
@@ -136,6 +167,11 @@ class FuzzySplitHostTest {
                 "with two-word correction: autocorrected right ${"%.1f".format(100 * s.autoRight / n)}%, " +
                 "right pair shown (1st or 2nd) ${"%.1f".format(100 * s.inTop2 / n)}%, autocorrected to a wrong pair ${"%.1f".format(100 * s.autoWrong / n)}% | " +
                 "single words wrongly split ${s.decoySplit} of ${decoys.size} | ${"%.1f".format(msPer)} ms per word\n")
+        // Cost while typing: every partial word of the sentences (what runs on each key press)
+        val partial = words(text).filter { it.length >= 6 }.distinct().take(150).flatMap { w -> (5..w.length).map { w.substring(0, it) } }
+        val tp = System.nanoTime()
+        partial.forEach { FuzzySplit.find(it, letters, engine(host, it), null) }
+        report.append("While typing normal words: ${"%.1f".format((System.nanoTime() - tp) / 1e6 / partial.size)} ms per key press (${partial.size} partial words)\n")
         println("==== Two-word correction ====\n$report")
         File(System.getProperty("java.io.tmpdir"), "fuzzysplit-report.txt").writeText(report.toString())
     }
@@ -150,6 +186,8 @@ class FuzzySplitHostTest {
         val wt = fix("whatbtiem")!!
         assertTrue(wt.toString(), wt.text == "what time" || wt.alternative == "what time")
         assertEquals("can you send me", fix("canbyoubsendbme")?.text)
+        val iw = fix("iwill")
+        assertTrue(iw.toString(), iw != null && (iw.text.equals("i will", true) || iw.alternative.equals("i will", true)))
         val im = fix("imbgoingbto")!!
         assertTrue(im.toString(), im.text == "I'm going to" || im.alternative == "I'm going to")
         assertNull(fix("government"))

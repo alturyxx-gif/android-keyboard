@@ -135,6 +135,10 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
     init {
         // Tap plan: context-aware key detection gets the typing model and settings
         org.futo.inputmethod.latin.tap.TapPredictor.modelProvider = { languageModelFacilitator.getLanguageModelForGrammar() }
+        // Opening a panel (emoji, clipboard...) doesn't cancel "undo autocorrect"
+        org.futo.inputmethod.latin.tap.InputRules.actionOpensPanel = { i ->
+            org.futo.inputmethod.latin.uix.actions.AllActions.getOrNull(i)?.windowImpl != null
+        }
         // Tap logging (voice edits): what the text looks like after you edited a transcription
         org.futo.inputmethod.latin.tap.TapRecording.textBeforeCursor = { n -> inputLogic.mConnection.getTextBeforeCursor(n, 0) }
         org.futo.inputmethod.latin.tap.TapPredictor.dictionaryProvider = { prefix ->

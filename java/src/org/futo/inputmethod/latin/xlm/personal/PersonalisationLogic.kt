@@ -224,13 +224,17 @@ object TrainingDataBuilder {
         val usable = entries.filter { isUsable(it) }
         if (usable.size < MIN_ENTRIES) return Result(emptyList(), emptyList(), usable.size)
 
+        // Position of each message's last appearance in the history (higher = newer)
+        val recency = HashMap<String, Int>()
+        usable.forEachIndexed { i, e -> recency[plainLine(e).trim()] = i }
+        // Held out for the before/after check: your NEWEST messages, so a run is judged on what
+        // you type now (a random sample let runs that fit older messages look good, while the
+        // daily check found the kept adjustment made new words less likely)
         val messages = distinctMessages(usable.map { plainLine(it) }).shuffled(random)
+            .sortedByDescending { recency[it.trim()] ?: -1 }
         val nHeld = min(100, max(3, (messages.size * heldOutFraction).toInt()))
             .coerceAtMost(messages.size / 2)
         val held = messages.take(nHeld)
-        // Newest first: position of each message's last appearance in the history
-        val recency = HashMap<String, Int>()
-        usable.forEachIndexed { i, e -> recency[plainLine(e).trim()] = i }
         val trainMessages = selectWithinBudget(messages.drop(nHeld), recency, random)
 
         // Held-out: the last few words of each held message, each scored given the text before it
@@ -379,7 +383,29 @@ class RomanUrduVocabulary {
 
     fun knows(word: String): Boolean {
         val w = word.trim().lowercase()
-        return RomanUrdu.isRomanUrduWord(w) || (learned[w] ?: 0) >= 2
+        // Any spelling of a word you use counts ("nhi" when you usually type "nahi")
+        return RomanUrdu.isRomanUrduWord(w) || RomanUrdu.variantsOf(w).any { (learned[it] ?: 0) >= 2 }
+    }
+
+    /** The spelling of [word] you use most, if it's a different one you've typed at least twice */
+    fun preferredSpelling(word: String): String? {
+        val w = word.trim().lowercase()
+        val best = RomanUrdu.variantsOf(w).maxByOrNull { learned[it] ?: 0 } ?: return null
+        return best.takeIf { it != w && (learned[it] ?: 0) >= 2 }
+    }
+
+    /**
+     * Words that could continue [prefix] in a Roman Urdu sentence, with weights, for key
+     * boosting: the ones you type (by how often) and the common word list (weight 1).
+     */
+    fun letterSource(prefix: String, limit: Int = 12): List<Pair<String, Int>> {
+        val p = prefix.trim().lowercase()
+        if (p.isEmpty()) return emptyList()
+        val out = LinkedHashMap<String, Int>()
+        learned.entries.filter { it.value >= 2 && it.key.length > p.length && it.key.startsWith(p) }
+            .sortedByDescending { it.value }.take(limit).forEach { out[it.key] = it.value + 1 }
+        RomanUrdu.COMMON_WORDS.filter { it.length > p.length && it.startsWith(p) }.take(limit).forEach { out.putIfAbsent(it, 1) }
+        return out.entries.map { it.key to it.value }
     }
 
     /**
@@ -404,5 +430,30 @@ class RomanUrduVocabulary {
             .filter { it.value >= 2 && it.key.length > p.length && it.key.startsWith(p) }
             .sortedByDescending { it.value }
             .take(limit).map { it.key }
+    }
+}
+
+
+/**
+ * Automatic personalisation strength from the daily checks ("does your adjustment help on what
+ * you typed since it was trained?"). Three checks in a row where it made your words clearly less
+ * likely halve it (below 1/8 it's off); a check where it clearly helped doubles it, up to full.
+ * Pure, unit tested.
+ */
+object AutoStrength {
+    const val HURTS = 0.95   // timesMoreLikely below this: the adjustment hurt
+    const val HELPS = 1.05   // above this: it helped
+    const val RUN = 3
+    const val OFF_BELOW = 0.125f
+
+    /** The new factor (0..1) after a check, given all check results so far (oldest first). */
+    fun next(factor: Float, checks: List<Double>): Float {
+        val last = checks.lastOrNull() ?: return factor
+        if (last > HELPS) return (factor * 2f).coerceAtMost(1f).let { if (it < OFF_BELOW) OFF_BELOW else it }
+        if (checks.size >= RUN && checks.takeLast(RUN).all { it < HURTS }) {
+            val f = factor / 2f
+            return if (f < OFF_BELOW) 0f else f
+        }
+        return factor
     }
 }

@@ -62,8 +62,8 @@ object TapReplay {
             }
             if (valid != null) dictAvailable = true
             val key = c.sentence + "|" + c.prefix
-            // Same rule as the keyboard: no predictions for a word's first letter
-            val p = if (c.prefix.isEmpty()) null else cache.getOrPut(key) {
+            // Same rule as the keyboard: a word's first letter only with a previous word
+            val p = if (c.prefix.isEmpty() && c.sentence.isBlank()) null else cache.getOrPut(key) {
                 TapPredictor.computeForReplay(c.sentence, c.prefix, valid)
             }
             probs.add(p)

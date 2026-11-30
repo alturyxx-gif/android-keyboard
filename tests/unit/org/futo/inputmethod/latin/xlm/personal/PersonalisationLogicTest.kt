@@ -242,3 +242,36 @@ class RomanUrduVocabularyTest {
         assertTrue(v.completions("bil").isEmpty())
     }
 }
+
+class AutoStrengthTest {
+    @Test fun threeHurtingChecksHalveIt() {
+        assertEquals(1f, AutoStrength.next(1f, listOf(0.4, 0.6)), 1e-6f)       // only two so far
+        assertEquals(0.5f, AutoStrength.next(1f, listOf(0.4, 0.6, 0.9)), 1e-6f)
+        assertEquals(0.25f, AutoStrength.next(0.5f, listOf(0.4, 0.6, 0.9, 0.7)), 1e-6f)
+        assertEquals(0f, AutoStrength.next(0.125f, listOf(0.4, 0.6, 0.9)), 1e-6f) // off
+    }
+
+    @Test fun aHelpingCheckRestoresIt() {
+        assertEquals(1f, AutoStrength.next(0.5f, listOf(0.4, 0.6, 0.9, 1.3)), 1e-6f)
+        assertEquals(0.5f, AutoStrength.next(0.25f, listOf(1.2)), 1e-6f)
+        assertEquals(AutoStrength.OFF_BELOW, AutoStrength.next(0f, listOf(1.2)), 1e-6f) // back on, gently
+    }
+
+    @Test fun neutralChecksChangeNothing() {
+        assertEquals(0.5f, AutoStrength.next(0.5f, listOf(0.4, 1.0, 0.99)), 1e-6f)
+    }
+}
+
+class NewestHeldOutTest {
+    @Test fun heldOutAreTheNewestMessages() {
+        // 200 messages, oldest first
+        val entries = (0 until 200).map { i ->
+            HistoryLogForTraining(key = "k$i", priorContext = "message number $i says", ngramContext = "message number $i says",
+                misspelledWord = null, committedWord = "w$i", importance = 1, locale = "en", timeStamp = i.toLong())
+        }
+        val r = TrainingDataBuilder.build(entries, kotlin.random.Random(3))
+        val heldIds = r.heldOut.mapNotNull { Regex("number (\\d+)").find(it)?.groupValues?.get(1)?.toInt() }.toSet()
+        assertTrue(heldIds.isNotEmpty())
+        assertTrue("held out: ${heldIds.sorted()}", heldIds.all { it >= 180 }) // the newest 10%
+    }
+}

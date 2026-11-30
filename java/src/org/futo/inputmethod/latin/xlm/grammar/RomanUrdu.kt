@@ -76,7 +76,60 @@ object RomanUrdu {
         WORD_REGEX.findAll(text).map { it.value.lowercase().trim('\'') }.filter { it.isNotEmpty() }.toList()
 
     /** True if this single word is a known Roman Urdu word (regardless of collisions). */
-    fun isRomanUrduWord(word: String): Boolean = word.lowercase().trim('\'') in COMMON_WORDS
+    fun isRomanUrduWord(word: String): Boolean = word.lowercase().trim('\'') in COMMON_WORDS ||
+            variantsOf(word).any { it in COMMON_WORDS }
+
+    /**
+     * Common spellings of the same Roman Urdu word. Words in a group are treated as the same
+     * word: never "corrected" into each other, and you're offered the spelling you use most.
+     * (Deliberately a fixed list: rules like "drop the vowels" would merge different words such
+     * as ko / ki / ka / ke. Spellings that are also English words - me, or, main, fir - are left out.)
+     */
+    val VARIANT_GROUPS: List<Set<String>> = listOf(
+        setOf("nahi", "nai", "nhi", "nahin", "nahee", "nhn"),
+        setOf("acha", "achha", "achaa", "accha", "acchha", "achcha"),
+        setOf("theek", "thik", "thk", "theak", "teek", "tik"),
+        setOf("bohat", "bht", "bohot", "bahut", "boht", "bhot"),
+        setOf("kyun", "kyu", "kyon", "kiyon", "kiun"),
+        setOf("shukriya", "shukria", "shukriyaa"),
+        setOf("yaar", "yar", "yr", "yarr"),
+        setOf("haan", "han", "haa"),
+        setOf("phir", "phr"),
+        setOf("kuch", "kch", "kuchh", "kuj"),
+        setOf("abhi", "abi", "abhe"),
+        setOf("matlab", "mtlb", "matlb"),
+        setOf("pata", "pta", "pataa"),
+        setOf("chalo", "chlo", "chaloo"),
+        setOf("kaise", "kese", "kaisay", "kesay", "kaisy"),
+        setOf("kahan", "kaha", "kahaan", "kdr", "kidhar"),
+        setOf("mein", "mai", "mn"),
+        setOf("tum", "tm"),
+        setOf("hum", "hm"),
+        setOf("kar", "kr"),
+        setOf("raha", "rha", "rahaa"),
+        setOf("rahi", "rhi"),
+        setOf("hai", "hy", "hae"),
+        setOf("hain", "hein"),
+        setOf("bhai", "bhae", "bhaii"),
+        setOf("koi", "koe"),
+        setOf("sab", "sb"),
+        setOf("jaldi", "jldi"),
+        setOf("wala", "wla", "walla"),
+        setOf("kya", "kia"),
+        setOf("aur", "aor"),
+        setOf("bhi", "bhe"),
+    )
+    private val variantIndex: Map<String, Set<String>> by lazy {
+        val m = HashMap<String, Set<String>>()
+        for (g in VARIANT_GROUPS) for (w in g) m[w] = (m[w] ?: emptySet()) + g
+        m
+    }
+
+    /** The word and its other spellings (just the word if it has none) */
+    fun variantsOf(word: String): Set<String> {
+        val w = word.lowercase().trim('\'')
+        return variantIndex[w] ?: setOf(w)
+    }
 
     /**
      * Fraction (0..1) of words in [text] that look like Roman Urdu.

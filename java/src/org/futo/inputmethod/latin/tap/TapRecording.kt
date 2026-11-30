@@ -58,6 +58,8 @@ object TapRecording {
     @Volatile private var recordVoice = false
     @Volatile private var keepDays = 0
     @Volatile private var field: String? = null
+    /** The kind of field being typed in (set whenever the keyboard opens, recording or not) */
+    @JvmStatic fun currentField(): String? = field
     @Volatile private var fieldPrivate = false
     private val timings = TouchTimings()
     private val deletes = DeleteBurst()
@@ -317,6 +319,8 @@ object TapRecording {
         if (isBatch) return // swipes are recorded separately
         TapStats.onWord(context, autocorrected = !manualPick && !committed.equals(typed, ignoreCase = true))
         if (isPrivate) { synchronized(this) { labeler.onEditCommitted() }; return }
+        // Remember autocorrections, so tapping the word later can offer what you typed
+        if (!manualPick && typed.isNotEmpty()) RecentAutocorrections.onAutocorrected(committed, typed, words(prevWords).lastOrNull())
         val keys = currentKeys() ?: return
         // Stage 2: learn where you tap from letters that went in as meant
         if (committed.length == typed.length && typed.length == tapX.size) {
@@ -351,6 +355,7 @@ object TapRecording {
 
     @JvmStatic
     fun onRevert(context: Context) {
+        RecentAutocorrections.onReverted()
         TapStats.onReverted(context)
         val out = synchronized(this) { labeler.onRevert() }
         if (recording(context)) add(context, out)

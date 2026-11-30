@@ -18,8 +18,8 @@ class TouchAheadTracker(private val clock: () -> Long = System::currentTimeMilli
     sealed class Down {
         /** Predict the letter after [prefix] now */
         data class Predict(val sentence: String, val prefix: String) : Down()
-        /** A new word starts (space): no prediction for a first letter */
-        object WordStart : Down()
+        /** A new word starts (space): predict its first letter given [sentence] */
+        data class WordStart(val sentence: String) : Down()
         /** Nothing to do (predictions off here, or a key that doesn't type: shift, symbols...) */
         object None : Down()
     }
@@ -39,7 +39,7 @@ class TouchAheadTracker(private val clock: () -> Long = System::currentTimeMilli
 
     /** Last 12 words, as the predictor uses them */
     fun sentenceOf(words: String): String =
-        words.split(' ').filter { it.isNotBlank() && it != "<S>" }.takeLast(12).joinToString(" ")
+        InputRules.withoutNumbers(words.split(' ').filter { it.isNotBlank() && it != "<S>" }).takeLast(12).joinToString(" ")
     private val ahead = ArrayList<Ahead>()
 
     /** Called after each key press is handled: the word so far (null = predictions off here). */
@@ -68,9 +68,11 @@ class TouchAheadTracker(private val clock: () -> Long = System::currentTimeMilli
         val cur = last?.prefix ?: b.prefix
         if (ch == ' ') {
             // The word being typed joins the sentence
-            ahead.add(Ahead(sentenceOf("$curSentence $cur"), "", clock()))
-            return Down.WordStart
+            val sentence = sentenceOf("$curSentence $cur")
+            ahead.add(Ahead(sentence, "", clock()))
+            return Down.WordStart(sentence)
         }
+        if (ch.isDigit()) { ahead.clear(); return Down.None }
         if (!ch.isLetter()) return Down.None
         val next = cur + ch.lowercaseChar()
         ahead.add(Ahead(curSentence, next, clock()))

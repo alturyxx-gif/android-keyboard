@@ -368,7 +368,7 @@ class TouchAheadTrackerTest {
 
     @Test fun spaceStartsANewWordInTheSentence() {
         t.onInput("see", "you")
-        assertEquals(TouchAheadTracker.Down.WordStart, t.onTouch(' '))
+        assertEquals(TouchAheadTracker.Down.WordStart("see you"), t.onTouch(' ')) // predict the next word's first letter now
         assertEquals("t", predict(t.onTouch('t')).let { it })
         // the space lifts: new word, sentence now includes "you"
         assertEquals(TouchAheadTracker.Lift.KEEP, t.onInput("see you", ""))

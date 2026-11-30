@@ -146,7 +146,8 @@ object TapPredictor {
     @JvmStatic
     fun onInput(context: Context, prefix: String, prevWords: String?, dictValid: Set<Int>?,
                 afterBackspace: Boolean, isPrivate: Boolean, blockReason: String?) {
-        val words = prevWords?.split(' ')?.filter { it.isNotBlank() && it != "<S>" }?.takeLast(12) ?: emptyList()
+        // Numbers in the sentence ("meet at 5 pm") aren't used as context for predictions
+        val words = InputRules.withoutNumbers(prevWords?.split(' ')?.filter { it.isNotBlank() && it != "<S>" } ?: emptyList()).takeLast(12)
         val sentence = words.joinToString(" ")
         val valid = dictValid?.mapNotNull { cp -> Character.toLowerCase(cp).toChar().takeIf { it in 'a'..'z' } }?.toSet()
         val usable = enabled && !isPrivate && !afterBackspace && blockReason == null
@@ -169,7 +170,8 @@ object TapPredictor {
         // A word's first letter is barely predictable (the best guess is typically only 10-15%),
         // so predictions only start from the second letter; the first uses your touch model only.
         // (This also covers empty messages, and apps that report odd text before the cursor.)
-        if (prefix.isEmpty()) { lastInfo = "no prediction: first letter of a word (touch model only)"; return }
+        // A word's first letter: only with a previous word (your habits after it + the model)
+        if (prefix.isEmpty() && words.isEmpty()) { lastInfo = "no prediction: first letter, nothing before it (touch model only)"; return }
         request(gen, sentence, prefix, valid)
     }
 
@@ -186,6 +188,7 @@ object TapPredictor {
         val ch = when {
             code == ' '.code -> ' '
             code > 0 && Character.isLetter(code) -> Character.toLowerCase(code).toChar()
+            code > 0 && Character.isDigit(code) -> code.toChar()
             else -> null
         }
         when (val d = ahead.onTouch(ch)) {
@@ -195,7 +198,13 @@ object TapPredictor {
                 overlayVersion++
                 request(gen, d.sentence, d.prefix, null)
             }
-            TouchAheadTracker.Down.WordStart -> { ++generation; snapshot = null; overlayVersion++ }
+            is TouchAheadTracker.Down.WordStart -> {
+                val gen = ++generation
+                snapshot = null
+                overlayVersion++
+                // Space touched: predict the next word's first letter now
+                if (d.sentence.isNotBlank()) request(gen, d.sentence, "", null)
+            }
             TouchAheadTracker.Down.None -> {}
         }
     }
@@ -256,6 +265,7 @@ object TapPredictor {
                 val model = if (req.urdu) null else ownModelOrStartLoading()
                 val lm = model?.nextLetterProbsLocked(req.sentence, req.prefix)
                 val personal = personalCompletions(req.prefix, req.urdu)
+                val nextWords = if (req.prefix.isEmpty()) personalNextWords(req.sentence, req.urdu) else emptyList()
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 val source = when {
                     req.urdu -> "Roman Urdu: dictionary"
@@ -266,7 +276,12 @@ object TapPredictor {
                 val probs = synchronized(publishLock) {
                     // The dictionary's view may have arrived while we computed (finger lifted)
                     val valid = req.valid ?: validFor?.takeIf { it.first == req.gen }?.second
-                    val p = LetterMix.combine(lm, valid, personal, req.prefix)
+                    val p = when {
+                        req.prefix.isEmpty() -> LetterMix.firstLetter(lm, nextWords)
+                        // Roman Urdu: letters from your Urdu words, not the English dictionary
+                        req.urdu -> LetterMix.fromWords(personal, req.prefix)
+                        else -> LetterMix.combine(lm, valid, personal, req.prefix)
+                    }
                     lastComputed = Computed(req.gen, req.prefix, lm, personal)
                     if (generation == req.gen) {
                         snapshot = Snapshot(req.gen, req.prefix, p)
@@ -399,12 +414,20 @@ object TapPredictor {
     suspend fun computeForReplay(sentence: String, prefix: String, valid: Set<Char>?): FloatArray? {
         val urdu = RomanUrdu.isMostlyRomanUrdu("$sentence $prefix")
         val lm = if (urdu) null else modelProvider?.invoke()?.nextLetterProbs(sentence, prefix)
+        if (prefix.isEmpty()) return if (sentence.isBlank()) null else LetterMix.firstLetter(lm, personalNextWords(sentence, urdu))
         return LetterMix.combine(lm, valid, personalCompletions(prefix, urdu), prefix)
     }
 
+    /** Words you've typed after the sentence's last word, with counts */
+    private fun personalNextWords(sentence: String, urdu: Boolean): List<Pair<String, Int>> = try {
+        val prev = sentence.trim().split(' ').lastOrNull { it.isNotBlank() }
+        if (prev == null) emptyList()
+        else (if (urdu) PersonalisationStore.urduMemory else PersonalisationStore.memory).nextWords(prev, limit = 40, minCount = 1)
+    } catch (e: Exception) { emptyList() }
+
     private fun personalCompletions(prefix: String, urdu: Boolean): List<Pair<String, Int>> = try {
         if (prefix.isEmpty()) emptyList()
-        else if (urdu) PersonalisationStore.urduVocab.completions(prefix, 8).map { it to 2 }
+        else if (urdu) PersonalisationStore.urduVocab.letterSource(prefix)
         else PersonalisationStore.memory.completions(prefix, 8, minCount = 2)
     } catch (e: Exception) { emptyList() }
 }
@@ -453,8 +476,55 @@ object LetterMix {
         return out
     }
 
+    /**
+     * Next-letter likelihoods from words only (Roman Urdu sentences, where the English typing
+     * model and dictionary don't apply), made a little less sure. Null if no word continues.
+     */
+    fun fromWords(words: List<Pair<String, Int>>, prefix: String): FloatArray? {
+        val counts = FloatArray(26)
+        var total = 0f
+        for ((w, c) in words) {
+            if (w.length <= prefix.length) continue
+            val ch = w[prefix.length].lowercaseChar()
+            if (ch in 'a'..'z') { counts[ch - 'a'] += c.toFloat(); total += c }
+        }
+        if (total <= 0f) return null
+        val p = FloatArray(26) { (counts[it] + 0.2f) / (total + 5.2f) }
+        val f = flatten(p, 0.7f)!!
+        return FloatArray(27) { if (it < 26) f[it] else 0f }
+    }
+
     /** Exponent applied to first-letter predictions (0 = ignore them, 1 = use as is) */
-    const val WORD_START_EXPONENT = 0.4f
+    const val WORD_START_EXPONENT = 0.5f
+    /** Share of your own habits (the words you type after the previous word) in first-letter predictions */
+    const val FIRST_LETTER_PERSONAL_SHARE = 0.7f
+    /** Times you must have typed something after a word before your habits are used */
+    const val FIRST_LETTER_MIN_COUNT = 3
+
+    /**
+     * First letter of a word (Tap plan follow-up): your habits after the previous word mixed with
+     * the typing model, both made less sure. Measured on your 29k recorded first letters: 1.21 ->
+     * 1.10 wrong per 100 (model alone 1.14, habits alone 1.11). Returns 27 values (no "finished").
+     */
+    fun firstLetter(lm: FloatArray?, nextWords: List<Pair<String, Int>>): FloatArray? {
+        val counts = FloatArray(26)
+        var total = 0
+        for ((w, c) in nextWords) {
+            val ch = w.firstOrNull()?.lowercaseChar() ?: continue
+            if (ch in 'a'..'z') { counts[ch - 'a'] += c.toFloat(); total += c }
+        }
+        val personal = if (total >= FIRST_LETTER_MIN_COUNT) FloatArray(26) { (counts[it] + 0.3f) / (total + 7.8f) } else null
+        val model = lm?.let { FloatArray(26) { i -> it[i] } }?.also { normalize(it) }
+        val pf = flatten(personal, WORD_START_EXPONENT)
+        val mf = flatten(model, WORD_START_EXPONENT)
+        val mixed = when {
+            pf != null && mf != null -> FloatArray(26) { FIRST_LETTER_PERSONAL_SHARE * pf[it] + (1 - FIRST_LETTER_PERSONAL_SHARE) * mf[it] }
+            pf != null -> pf
+            mf != null -> mf
+            else -> return null
+        }
+        return FloatArray(27) { if (it < 26) mixed[it] else 0f }
+    }
 
     /** Makes a distribution less sure: p^e, renormalised. */
     fun flatten(p: FloatArray?, e: Float): FloatArray? {

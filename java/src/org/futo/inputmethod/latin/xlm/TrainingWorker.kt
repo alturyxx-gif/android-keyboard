@@ -128,7 +128,8 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
                 .maxOfOrNull { it.timeStamp } ?: return
             val lines = org.futo.inputmethod.latin.xlm.personal.TrainingDataBuilder.checkLines(entries, since)
             if (lines.size < 15) return
-            val with = evaluateWith(modelInfo, locale, lines, adapter).personal ?: return
+            // At the adjustment's full strength (not the automatic one), so it can recover
+            val with = evaluateWith(modelInfo, locale, lines, adapter, PersonalAdapterFiles.scaleMultiplier(adapter)).personal ?: return
             checkStillAllowed()
             val without = evaluateWith(modelInfo, locale, lines, null).personal ?: return
             val ratio = kotlin.math.exp((with - without).toDouble())
@@ -141,6 +142,8 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
             )
             PersonalisationStore.addModelCheck(applicationContext, numbers)
             org.futo.inputmethod.latin.tap.TapRecording.onModelCheck(applicationContext, numbers)
+            // Lower (or restore) the strength used while typing; reload the keyboard's model if it changed
+            if (PersonalisationStore.updateAutoStrength(applicationContext)) ModelPaths.signalReloadModels()
         } catch (e: TrainingStoppedException) {
             throw e
         } catch (e: Exception) {
