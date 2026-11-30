@@ -51,7 +51,48 @@ data class TapRecord(
     val keys: KeyBoxes,
     /** For "fix": the letters of the word typed before the deleted letter */
     val prefix: String = "",
+    // ---- v2 (all optional; older records don't have them) ----
+    /** "en" or "ur" (Roman Urdu), from the sentence */
+    val lang: String? = null,
+    /** Kind of text field (message, search, email address, url, ...), never the app */
+    val field: String? = null,
+    /** Per tap: ms since the previous tap of the word (-1 for the first), press length, touch size */
+    val tapT: List<Int>? = null,
+    val tapDur: List<Int>? = null,
+    val tapSize: List<Float>? = null,
+    /** Per tap: key detection's decision, see [TapDecisionCode] */
+    val dec: List<String>? = null,
+    /** "Record corrections": autocorrect's candidate ("" if none), then the suggestions shown */
+    val offered: List<String>? = null,
+    /** "Record corrections": which of [offered] you tapped (-1 none) */
+    val slot: Int? = null,
+    /** "Record corrections": for "reverted", what autocorrect wanted; for "replace", the word before */
+    val before: String? = null,
+    /** Positions for space / dead-tap records */
+    val x: Int? = null,
+    val y: Int? = null,
+    /** delete: single, hold, words; next: outcome; grammar: applied, offered, undone; ... */
+    val mode: String? = null,
+    val n: Int? = null,
+    /** Anything else (settings snapshot, model check numbers, voice timing) */
+    val extra: Map<String, String>? = null,
 )
+
+/** Record kinds besides "word" and "fix" */
+object TapKind {
+    const val WORD = "word"
+    const val FIX = "fix"
+    const val REPLACE = "replace"   // a finished word deleted and retyped soon after (late fix)
+    const val SPACE = "space"       // where you hit the space bar
+    const val DEAD = "dead"         // a tap that typed nothing (gap or margin)
+    const val DELETE = "delete"     // a burst of backspaces
+    const val NEXT = "next"         // prediction bar before a word
+    const val GRAMMAR = "grammar"
+    const val VOICE = "voice"
+    const val SWIPE = "swipe"
+    const val SETTINGS = "settings"
+    const val MODEL = "model"       // daily personal-model check (numbers only)
+}
 
 object TapSource {
     const val ACCEPTED = "accepted"          // you kept exactly what you typed
@@ -59,6 +100,7 @@ object TapSource {
     const val PICKED = "picked"              // you tapped a suggestion
     const val REVERTED = "reverted"          // you undid an autocorrection: typed was right
     const val FIX = "fix"                    // a letter deleted and retyped mid-word
+    const val LATE_FIX = "late-fix"          // you went back into the finished word and retyped it
 }
 
 /** A committed word, before we know whether you keep it. */
@@ -71,6 +113,8 @@ data class TapCommit(
     val tapY: IntArray,
     val context: List<String>,
     val keys: KeyBoxes,
+    /** Extra fields carried into the record (language, field, per-tap info, offered words) */
+    val extras: TapRecord? = null,
 )
 
 /**
@@ -88,17 +132,30 @@ class TapLabeler {
     companion object {
         /** A replacement tap must be within this many key widths of the deleted tap. */
         const val FIX_MAX_KEYS = 1.6f
+        /** A finished word deleted and retyped within this time counts as a late fix */
+        const val LATE_FIX_MS = 15_000L
     }
 
     private var pending: TapCommit? = null
     /** Backspace went into the committed word: unless it turns out to be an autocorrect undo, drop it */
     private var pendingEdited = false
+    /** The word you went back into, waiting for what replaced it */
+    private var edited: TapCommit? = null
 
     private data class Deleted(val letter: Char, val x: Int, val y: Int, val index: Int, val prefix: String)
     private var lastDeleted: Deleted? = null
 
     fun onCommit(c: TapCommit): List<TapRecord> {
-        val out = finalizePending()
+        val out = ArrayList(finalizePending())
+        // The word that replaced one you went back into
+        edited?.let { e ->
+            edited = null
+            if (c.time - e.time <= LATE_FIX_MS && c.committed.isNotBlank() && !c.committed.equals(e.committed, ignoreCase = true) &&
+                isCorrectionOf(e.committed, c.committed)) {
+                out.add(record(e, c.committed, TapSource.LATE_FIX).copy(kind = TapKind.REPLACE, before = e.committed,
+                    extra = mapOf("seconds" to ((c.time - e.time) / 1000).toString())))
+            }
+        }
         lastDeleted = null
         pending = if (usable(c)) c else null
         pendingEdited = false
@@ -110,7 +167,7 @@ class TapLabeler {
         val p = pending ?: return emptyList()
         pending = null
         pendingEdited = false
-        return listOf(record(p, p.typed, TapSource.REVERTED))
+        return listOf(record(p, p.typed, TapSource.REVERTED).copy(before = p.committed))
     }
 
     /**
@@ -123,6 +180,7 @@ class TapLabeler {
 
     fun onFinishInput(): List<TapRecord> {
         lastDeleted = null
+        edited = null
         return finalizePending()
     }
 
@@ -161,7 +219,12 @@ class TapLabeler {
     private fun finalizePending(): List<TapRecord> {
         val p = pending ?: return emptyList()
         pending = null
-        if (pendingEdited) { pendingEdited = false; return emptyList() }
+        if (pendingEdited) {
+            // You went back into this word: what replaces it is the label (see onCommit)
+            pendingEdited = false
+            edited = p
+            return emptyList()
+        }
         val source = when {
             p.manualPick -> TapSource.PICKED
             p.committed.equals(p.typed, ignoreCase = true) -> TapSource.ACCEPTED
@@ -170,12 +233,27 @@ class TapLabeler {
         return listOf(record(p, p.committed, source))
     }
 
+    /**
+     * A late fix replaces a word with a similar one ("try a" -> "tryna", "teh" -> "the"). Deleting a
+     * full stop or space and going on with the next word ("hello" ... "there") isn't one.
+     */
+    fun isCorrectionOf(before: String, after: String): Boolean {
+        val a = before.lowercase().replace(" ", ""); val b = after.lowercase().replace(" ", "")
+        if (a.isEmpty() || b.isEmpty()) return false
+        return FuzzySplit.editDistance(a, b) <= maxOf(2f, maxOf(a.length, b.length) / 2f)
+    }
+
     private fun usable(c: TapCommit): Boolean =
         c.typed.length >= 2 && c.tapX.size == c.typed.length && c.typed.all { it.isLetter() || it == '\'' } &&
                 c.tapX.all { it >= 0 } && c.tapY.all { it >= 0 }
 
-    private fun record(p: TapCommit, word: String, source: String) = TapRecord(
-        time = p.time, kind = "word", typed = p.typed, word = word, source = source,
-        tapX = p.tapX.toList(), tapY = p.tapY.toList(), context = p.context, keys = p.keys,
-    )
+    private fun record(p: TapCommit, word: String, source: String): TapRecord {
+        val e = p.extras
+        return TapRecord(
+            time = p.time, kind = TapKind.WORD, typed = p.typed, word = word, source = source,
+            tapX = p.tapX.toList(), tapY = p.tapY.toList(), context = p.context, keys = p.keys,
+            lang = e?.lang, field = e?.field, tapT = e?.tapT, tapDur = e?.tapDur, tapSize = e?.tapSize, dec = e?.dec,
+            offered = e?.offered, slot = e?.slot,
+        )
+    }
 }

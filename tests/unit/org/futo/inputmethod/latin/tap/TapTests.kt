@@ -261,11 +261,13 @@ class TapLabelerTest {
         assertEquals("zarnaab", r.word); assertEquals(TapSource.REVERTED, r.source)
     }
 
-    @Test fun editingACommittedWordDropsIt() {
+    @Test fun editingACommittedWordDropsItAsAWord() {
         val l = TapLabeler()
         l.onCommit(commit("hello", "hello"))
         l.onEditCommitted()
-        assertTrue(l.onCommit(commit("there", "there")).isEmpty())
+        // Not recorded as a tapped word; "there" isn't a correction of "hello", so no late fix either
+        val out = l.onCommit(commit("there", "there"))
+        assertTrue(out.isEmpty())
     }
 
     @Test fun midWordFixRecordsTheWrongTap() {

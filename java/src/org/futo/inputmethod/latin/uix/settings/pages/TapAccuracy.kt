@@ -34,6 +34,9 @@ import org.futo.inputmethod.latin.tap.TapKeyFeedback
 import org.futo.inputmethod.latin.tap.TapPredictor
 import org.futo.inputmethod.latin.tap.TapRecording
 import org.futo.inputmethod.latin.tap.TapRecordingEnabled
+import org.futo.inputmethod.latin.tap.TapRecordCorrections
+import org.futo.inputmethod.latin.tap.TapRecordVoice
+import org.futo.inputmethod.latin.tap.TapRecordKeepDays
 import org.futo.inputmethod.latin.tap.TapReplay
 import org.futo.inputmethod.latin.tap.TapStats
 import org.futo.inputmethod.latin.tap.TapStrength
@@ -79,6 +82,27 @@ fun TapAccuracyScreen(navController: NavHostController) {
     var report by remember { mutableStateOf<TapReplay.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    val recordingOn = useDataStoreValue(TapRecordingEnabled)
+    LaunchedEffect(recordingOn) { TapRecording.onStartInput(context, null) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportProgress by remember { mutableStateOf(0f) }
+    var exportMessage by remember { mutableStateOf<String?>(null) }
+    val cancelExport = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    fun startExport(newOnly: Boolean) {
+        exporting = true; exportProgress = 0f; exportMessage = null; cancelExport.set(false)
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                TapRecording.export(context, newOnly, onProgress = { p -> scope.launch { exportProgress = p } }, cancelled = { cancelExport.get() })
+            }
+            exporting = false
+            exportMessage = when {
+                r.cancelled -> "Export cancelled"
+                r.where != null -> "Saved ${r.records} records to ${r.where} (${"%.1f".format(r.bytes / 1_048_576.0)} MB, not encrypted: delete after copying)"
+                newOnly -> "Nothing new to export since the last export"
+                else -> "Export failed"
+            }
+        }
+    }
 
     ScrollableList {
         ScreenTitle("Tap accuracy", showBack = true, navController)
@@ -157,23 +181,50 @@ fun TapAccuracyScreen(navController: NavHostController) {
         }
 
         ScreenTitle("Record my taps")
-        Tip("When on, each tapped word is saved with where you tapped and the word you kept, for the " +
-                "comparison above and tuning. Stored encrypted on the phone; never in password or " +
-                "incognito fields; nothing is uploaded. The statistics above are always kept (numbers only).")
+        Tip("When on, each tapped word is saved with where you tapped and the word you kept, plus " +
+                "how each tap was decided, tap timing and touch size, space-bar and missed taps, how you " +
+                "delete, prediction-bar use, swipe outcomes, the field type (never the app), the language " +
+                "and a settings snapshot. Stored encrypted on the phone; never in password or incognito " +
+                "fields; nothing is uploaded. The statistics above are always kept (numbers only).")
         SettingToggleDataStore(
             title = "Record my taps for tuning",
-            subtitle = "$count recorded",
+            subtitle = "$count records",
             setting = TapRecordingEnabled
         )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = count > 0, onClick = {
-                scope.launch {
-                    val where = withContext(Dispatchers.IO) { TapRecording.export(context) }
-                    Toast.makeText(context, if (where != null) "Saved to $where (not encrypted: delete after copying)" else "Export failed", Toast.LENGTH_LONG).show()
-                }
-            }) { Text("Export") }
-            OutlinedButton(enabled = count > 0, onClick = { confirmDelete = true }) { Text("Delete all") }
+        if (recordingOn) {
+            SettingToggleDataStore(
+                title = "Also record corrections (more of your text)",
+                subtitle = "What autocorrect and the suggestion bar offered and what you picked, words you went back " +
+                        "and retyped, live grammar fixes, and the prediction bar's words",
+                setting = TapRecordCorrections
+            )
+            SettingToggleDataStore(
+                title = "Also record voice edits (whole sentences)",
+                subtitle = "Each voice transcription and what the text looked like after you edited it",
+                setting = TapRecordVoice
+            )
+            SettingSlider(
+                title = "Keep recordings for",
+                setting = TapRecordKeepDays,
+                range = 0f..180f,
+                transform = { (it / 30f).roundToInt() * 30 },
+                indicator = { if (it <= 0) "Always" else "$it days" },
+                subtitle = "Older recordings are deleted automatically",
+                steps = 5
+            )
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = count > 0 && !exporting, onClick = { startExport(true) }) { Text("Export new") }
+            OutlinedButton(enabled = count > 0 && !exporting, onClick = { startExport(false) }) { Text("Export all") }
+        }
+        if (exporting) {
+            Text("Preparing export… ${(exportProgress * 100).roundToInt()}%", modifier = Modifier.padding(horizontal = 16.dp))
+            LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth().padding(16.dp))
+            TextButton(modifier = Modifier.padding(horizontal = 8.dp), onClick = { cancelExport.set(true) }) { Text("Cancel") }
+        }
+        exportMessage?.let { Tip(it) }
+        OutlinedButton(modifier = Modifier.padding(horizontal = 16.dp), enabled = count > 0 && !exporting,
+            onClick = { confirmDelete = true }) { Text("Delete all") }
     }
 
     if (confirmDelete) {

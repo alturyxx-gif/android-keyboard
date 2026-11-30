@@ -45,6 +45,16 @@ object TapKeyResolver {
      */
     @JvmStatic
     fun resolve(keyboard: Keyboard?, x: Int, y: Int, baseKey: Key?): Key? {
+        val result = resolveInner(keyboard, x, y, baseKey)
+        if (keyboard != null && baseKey != null && TapRecording.loggingDecisions) remember(keyboard, x, y, baseKey, result)
+        return result
+    }
+
+    private var lastOurs: Char? = null
+    private var lastProbs: FloatArray? = null
+
+    private fun resolveInner(keyboard: Keyboard?, x: Int, y: Int, baseKey: Key?): Key? {
+        lastOurs = null; lastProbs = null
         if (keyboard == null || baseKey == null || !TapPredictor.enabled) return baseKey
         if (!Character.isLetter(baseKey.code)) return baseKey
         val snap = TapPredictor.current() ?: return baseKey
@@ -55,6 +65,7 @@ object TapKeyResolver {
         val params = TapDecision.Params(strength = TapPredictor.strength * TapKeyFeedback.strengthMultiplier())
         val r = TapDecision.contextRule(keys, x.toFloat(), y.toFloat(), snap.probs, TapPredictor.touchModel(context), params, spaceBox)
             ?: return baseKey
+        lastOurs = r.letter; lastProbs = snap.probs
         val chosen = (if (r.letter == ' ') spaceKey else keyByLetter[r.letter]) ?: return baseKey
         if (Character.toLowerCase(chosen.code) != Character.toLowerCase(baseKey.code)) {
             // Only count it as "changed" when it differs from the key under the finger
@@ -62,5 +73,35 @@ object TapKeyResolver {
             return chosen
         }
         return baseKey
+    }
+
+    // ---- logging (item 6): the last decisions, picked up when the letter goes in ----
+    private data class Decision(val x: Int, val y: Int, val code: String)
+    private val recent = ArrayDeque<Decision>()
+
+    private fun charOf(k: Key?): Char? = k?.code?.let { c ->
+        when { c == ' '.code -> ' '; Character.isLetter(c) -> Character.toLowerCase(c).toChar(); else -> null }
+    }
+
+    private fun remember(keyboard: Keyboard, x: Int, y: Int, baseKey: Key, result: Key?) {
+        val futo = charOf(baseKey) ?: return
+        val chosen = charOf(result) ?: return
+        val keys = lettersOf(keyboard)
+        val inSpace = spaceBox?.contains(x.toFloat(), y.toFloat()) == true
+        val under = if (inSpace) ' ' else TapDecision.underFinger(keys, x.toFloat(), y.toFloat())?.letter ?: return
+        val how = TapDecisionCode.how(under, futo, chosen, lastOurs, lastProbs != null)
+        val code = TapDecisionCode.encode(under, chosen, how, lastProbs)
+        synchronized(recent) {
+            recent.addLast(Decision(x, y, code))
+            while (recent.size > 16) recent.removeFirst()
+        }
+    }
+
+    /** The latest decision for a tap at about (x, y), or null. */
+    fun takeDecision(x: Int, y: Int): String? = synchronized(recent) {
+        val d = recent.lastOrNull { kotlin.math.abs(it.x - x) <= 24 && kotlin.math.abs(it.y - y) <= 24 } ?: return null
+        // Remove this tap's decisions only: with two thumbs the other finger's may still be needed
+        recent.removeAll { kotlin.math.abs(it.x - d.x) <= 24 && kotlin.math.abs(it.y - d.y) <= 24 }
+        d.code
     }
 }

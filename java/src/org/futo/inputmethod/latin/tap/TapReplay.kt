@@ -25,7 +25,8 @@ object TapReplay {
     const val MAX_TAPS = 3000
 
     suspend fun run(context: Context, onProgress: (Float) -> Unit = {}): Report {
-        val records = TapRecording.readAll(context)
+        // Only tapped words and mid-word fixes (the recording also has spaces, deletes, settings...)
+        val records = TapRecording.readAll(context).filter { it.kind == TapKind.WORD || it.kind == TapKind.FIX }
         val cases = ArrayList<Case>()
         for (r in records.asReversed()) { // newest first
             if (cases.size >= MAX_TAPS) break

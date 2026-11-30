@@ -50,6 +50,15 @@ object SwipeRecording {
     private fun enabled(context: Context) =
         context.isDirectBootUnlocked && context.getSetting(SwipeRecordingEnabled)
 
+    /** The labeler also runs when only tap recording is on, to log swipe outcomes there */
+    private fun tracking(context: Context) = enabled(context) ||
+            (context.isDirectBootUnlocked && context.getSetting(org.futo.inputmethod.latin.tap.TapRecordingEnabled))
+
+    private fun forwardOutcomes(context: Context) {
+        val outs = synchronized(this) { labeler.drainOutcomes() }
+        outs.forEach { org.futo.inputmethod.latin.tap.TapRecording.onSwipeOutcome(context, it.time, it.inserted, it.kept, it.outcome) }
+    }
+
     fun ensureCountLoaded(context: Context) = synchronized(this) {
         if (countLoaded) return@synchronized
         val saved = try { countFile(context).takeIf { it.isFile }?.readText()?.trim()?.toInt() } catch (e: Exception) { null }
@@ -58,19 +67,21 @@ object SwipeRecording {
     }
 
     fun onSwipe(context: Context, capture: SwipeCapture) {
-        if (!enabled(context)) return
+        if (!tracking(context)) return
         synchronized(this) { labeler.onSwipe(capture) }
+        forwardOutcomes(context)
     }
 
     fun onRejected(context: Context) {
-        if (!enabled(context)) return
+        if (!tracking(context)) return
         synchronized(this) { labeler.onRejected() }
     }
 
     fun onCommitted(context: Context, word: String) {
-        if (!enabled(context)) return
+        if (!tracking(context)) return
         val records = synchronized(this) { labeler.onCommitted(word) }
-        if (records.isEmpty()) return
+        forwardOutcomes(context)
+        if (records.isEmpty() || !enabled(context)) return
         ensureCountLoaded(context)
         val flushNow = synchronized(this) {
             unsaved.addAll(records)
@@ -87,6 +98,7 @@ object SwipeRecording {
 
     fun onFinishInput(context: Context) {
         synchronized(this) { labeler.onFinishInput() }
+        if (tracking(context)) forwardOutcomes(context) else synchronized(this) { labeler.drainOutcomes() }
         if (synchronized(this) { unsaved.isNotEmpty() }) {
             val app = context.applicationContext
             Thread {

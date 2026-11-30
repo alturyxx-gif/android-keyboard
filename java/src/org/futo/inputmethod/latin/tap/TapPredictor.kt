@@ -134,6 +134,7 @@ object TapPredictor {
         if (!enabled) { lastInfo = "off"; return }
         if (isPrivate) { lastInfo = "no prediction: private field"; return }
         if (afterBackspace) { lastInfo = "no prediction: after backspace (FUTO's behaviour)"; return }
+        lastBlockReason = blockReason ?: "none"
         if (blockReason != null) { lastInfo = "no prediction: $blockReason"; return }
         val words = prevWords?.split(' ')?.filter { it.isNotBlank() && it != "<S>" }?.takeLast(12) ?: emptyList()
         val sentence = words.joinToString(" ")
@@ -274,6 +275,10 @@ object TapPredictor {
         val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         mi.lowMemory || mi.availMem < 1_000_000_000L
     } catch (e: Exception) { false }
+
+    /** Why key boosting was off on the last key press ("none" = it was on), for the settings snapshot */
+    @Volatile var lastBlockReason: String = "none"
+        private set
 
     /** What happened on the last key press (shown in the debug view and on the settings page) */
     @Volatile var lastInfo: String = "nothing typed yet"

@@ -288,6 +288,7 @@ private class VoiceInputActionWindow(
     }
 
     override fun recordingStarted(device: MicrophoneDeviceState) {
+        org.futo.inputmethod.latin.tap.TapRecording.onVoiceListen()
         if (shouldPlaySounds) {
             state.soundPlayer?.playStartSound()
         }
@@ -307,6 +308,8 @@ private class VoiceInputActionWindow(
         manager.getLifecycleScope().launch(Dispatchers.Main) {
             val sanitized = ModelOutputSanitizer.sanitize(result, inputTransaction.textContext)
             inputTransaction.commit(sanitized)
+            // Tap logging ("Record voice edits"): what you change right after this transcription
+            org.futo.inputmethod.latin.tap.TapRecording.onVoiceCommitted(context, sanitized)
             manager.announce(result)
             manager.closeActionWindow()
         }

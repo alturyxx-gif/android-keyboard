@@ -101,6 +101,7 @@ class LiveGrammarController(
         conn.endBatchEdit()
         conn.send()
         rejected.add(applied.ignoreKey)
+        org.futo.inputmethod.latin.tap.TapRecording.onGrammar(context, applied.tailAfter, applied.tailBefore, "undone")
         if (BuildConfig.DEBUG) Log.d(TAG, "Undid grammar fix via backspace")
         return true
     }
@@ -160,6 +161,7 @@ class LiveGrammarController(
         var shift = 0
         for (fix in fixes.sortedBy { it.start }) {
             val apply = autoApply && fix.confidence == FixConfidence.High
+            org.futo.inputmethod.latin.tap.TapRecording.onGrammar(context, fix.original, fix.replacement, if (apply) "applied" else "offered")
             val startInTail = fix.start - firstStart + shift
             if (apply) {
                 shift += fix.replacement.length - fix.original.length

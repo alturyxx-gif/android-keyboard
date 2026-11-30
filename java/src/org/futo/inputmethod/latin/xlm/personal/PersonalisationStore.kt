@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.builtins.serializer
 import org.futo.inputmethod.latin.uix.isDirectBootUnlocked
 import org.futo.inputmethod.latin.xlm.HistoryLogForTraining
 import java.io.File
@@ -201,6 +202,25 @@ object PersonalisationStore {
     private val saveLock = Any()
 
     // ---- Training run log ----
+
+    private fun checksFile(context: Context) = File(dir(context), "model_checks.jsonl")
+
+    /** Daily model check results (numbers only), newest last */
+    fun addModelCheck(context: Context, numbers: Map<String, String>) {
+        try {
+            val line = json.encodeToString(kotlinx.serialization.builtins.MapSerializer(
+                String.serializer(), String.serializer()),
+                numbers + ("time" to (System.currentTimeMillis() / 1000).toString()))
+            checksFile(context).appendText(line + "\n")
+        } catch (e: Exception) { Log.w(TAG, "Could not save model check", e) }
+    }
+
+    fun modelChecks(context: Context): List<Map<String, String>> = try {
+        checksFile(context).takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.map { line ->
+            json.decodeFromString(kotlinx.serialization.builtins.MapSerializer(
+                String.serializer(), String.serializer()), line)
+        } ?: emptyList()
+    } catch (e: Exception) { emptyList() }
 
     fun runs(context: Context): List<TrainingRunRecord> = try {
         val f = runsFile(context)

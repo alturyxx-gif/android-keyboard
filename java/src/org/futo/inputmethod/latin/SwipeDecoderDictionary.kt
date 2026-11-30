@@ -607,7 +607,8 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
         candidates: List<String>,
         wordsContext: List<String>,
     ) {
-        if(!context.getSetting(SwipeRecordingEnabled)) return
+        // Also when only tap recording is on: it logs each swipe's outcome
+        if(!context.getSetting(SwipeRecordingEnabled) && !context.getSetting(org.futo.inputmethod.latin.tap.TapRecordingEnabled)) return
         val attrs = Settings.getInstance().current?.mInputAttributes ?: return
         // Never record in password / incognito / no-learning fields
         if(attrs.mNoLearning || attrs.mIsPasswordField) return

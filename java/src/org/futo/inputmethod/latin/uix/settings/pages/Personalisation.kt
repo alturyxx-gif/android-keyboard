@@ -200,6 +200,17 @@ fun PersonalisationScreen(navController: NavHostController) {
                 onClick = { confirmReset = true }
             ) { Text("Reset all personalisation") }
 
+            val checks = remember(refresh) { PersonalisationStore.modelChecks(context) }
+            checks.lastOrNull()?.let { c ->
+                val times = c["timesMoreLikely"]?.toDoubleOrNull()
+                if (times != null) {
+                    val pct = ((times - 1) * 100).roundToInt()
+                    Tip("Daily check: on the ${c["words"]} words you typed since the last kept training, your personal " +
+                            "adjustment made them ${if (pct >= 0) "$pct% more" else "${-pct}% less"} likely than the plain model " +
+                            "(${checks.size} check(s) so far).")
+                }
+            }
+
             ScreenTitle("Training runs")
             if (runs.isEmpty()) {
                 Tip("No training yet. It needs at least ${org.futo.inputmethod.latin.xlm.personal.TrainingDataBuilder.MIN_ENTRIES} words of typing, then runs while charging with the screen off (or tap Train now and turn the screen off).")

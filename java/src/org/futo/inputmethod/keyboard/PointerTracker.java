@@ -635,9 +635,13 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         case MotionEvent.ACTION_DOWN:
         case MotionEvent.ACTION_POINTER_DOWN:
             onDownEvent(x, y, eventTime, keyDetector);
+            // Tap logging: press time and touch size (key-detection coordinates, like the letter events)
+            org.futo.inputmethod.latin.tap.TapRecording.onTouchDown(mPointerId, eventTime,
+                    mKeyDetector.getTouchX(x), mKeyDetector.getTouchY(y), me.getTouchMajor(index));
             break;
         case MotionEvent.ACTION_UP:
         case MotionEvent.ACTION_POINTER_UP:
+            org.futo.inputmethod.latin.tap.TapRecording.onTouchUp(mPointerId, eventTime);
             onUpEvent(x, y, eventTime);
             break;
         case MotionEvent.ACTION_CANCEL:
@@ -1191,6 +1195,10 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         if (currentKey != null && currentKey.isRepeatable()
                 && (currentKey.getCode() == currentRepeatingKeyCode) && !isInDraggingFinger) {
             return;
+        }
+        if (currentKey == null) {
+            // Tap logging: a tap that typed nothing (gap or margin)
+            org.futo.inputmethod.latin.tap.TapRecording.onDeadTap(mKeyDetector.getTouchX(x), mKeyDetector.getTouchY(y));
         }
         detectAndSendKey(currentKey, mKeyX, mKeyY, eventTime);
         if (isInSlidingKeyInput) {

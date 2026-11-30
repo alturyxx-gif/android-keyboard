@@ -176,6 +176,19 @@ object TrainingDataBuilder {
     }
 
     /**
+     * Daily model check (numbers only): the last few words of each message typed after
+     * [sinceSeconds], newest first, each scored given the text before it.
+     */
+    fun checkLines(entries: List<HistoryLogForTraining>, sinceSeconds: Long, maxMessages: Int = 60): List<String> {
+        val fresh = entries.filter { it.timeStamp > sinceSeconds && isUsable(it) }.sortedByDescending { it.timeStamp }
+        val messages = distinctMessages(fresh.map { plainLine(it) }).take(maxMessages)
+        return messages.flatMap { m ->
+            val w = words(m)
+            if (w.size < 3) emptyList() else (max(1, w.size - 3) until w.size).map { i -> w.subList(0, i + 1).joinToString(" ") }
+        }
+    }
+
+    /**
      * Up to [TRAIN_WORD_BUDGET] words: the most recent messages first ([RECENT_SHARE] of the
      * budget), then a random sample of older ones.
      */

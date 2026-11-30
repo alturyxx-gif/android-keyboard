@@ -86,9 +86,18 @@ class SwipeLabeler(private val clock: () -> Long = System::currentTimeMillis) {
     private var current: SwipeCapture? = null
     private val rejected = ArrayDeque<SwipeCapture>()
 
+    /** Every swipe's outcome, including ones that couldn't be labelled (for the tap log) */
+    data class Outcome(val time: Long, val inserted: String, val kept: String, val outcome: String)
+    private val outcomes = ArrayList<Outcome>()
+    fun drainOutcomes(): List<Outcome> = ArrayList(outcomes).also { outcomes.clear() }
+    private fun outcome(c: SwipeCapture, kept: String, o: String) {
+        outcomes.add(Outcome(c.timeMillis, c.candidates.firstOrNull() ?: "", kept, o))
+    }
+
     /** A swipe just finished. */
     fun onSwipe(capture: SwipeCapture) {
         // A still-unresolved previous swipe can't be labelled reliably any more
+        current?.let { outcome(it, "", "unclear") }
         current = capture
     }
 
@@ -111,6 +120,9 @@ class SwipeLabeler(private val clock: () -> Long = System::currentTimeMillis) {
         for (r in rejected) {
             if (now - r.timeMillis <= RETYPE_WINDOW_MS && isPlausible(r, w)) {
                 out.add(record(r, w, SwipeSource.RETYPED))
+                outcome(r, w, SwipeSource.RETYPED)
+            } else {
+                outcome(r, "", "deleted")
             }
         }
         rejected.clear()
@@ -118,11 +130,13 @@ class SwipeLabeler(private val clock: () -> Long = System::currentTimeMillis) {
         current?.let { c ->
             val inserted = c.candidates.firstOrNull()
             when {
-                inserted != null && inserted.equals(w, ignoreCase = true) ->
-                    out.add(record(c, w, SwipeSource.ACCEPTED))
-                c.candidates.any { it.equals(w, ignoreCase = true) } ->
-                    out.add(record(c, w, SwipeSource.PICKED))
-                else -> { /* unclear: dropped */ }
+                inserted != null && inserted.equals(w, ignoreCase = true) -> {
+                    out.add(record(c, w, SwipeSource.ACCEPTED)); outcome(c, w, SwipeSource.ACCEPTED)
+                }
+                c.candidates.any { it.equals(w, ignoreCase = true) } -> {
+                    out.add(record(c, w, SwipeSource.PICKED)); outcome(c, w, SwipeSource.PICKED)
+                }
+                else -> outcome(c, w, "unclear") /* dropped from swipe training */
             }
         }
         current = null
@@ -131,6 +145,8 @@ class SwipeLabeler(private val clock: () -> Long = System::currentTimeMillis) {
 
     /** Leaving the text field: anything unresolved is dropped. */
     fun onFinishInput() {
+        current?.let { outcome(it, "", "unclear") }
+        rejected.forEach { outcome(it, "", "deleted") }
         current = null
         rejected.clear()
     }

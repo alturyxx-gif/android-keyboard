@@ -115,6 +115,39 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
         if (phoneInUse()) throw TrainingStoppedException("the phone is in use")
     }
 
+    /**
+     * Does the personal adjustment you're using help on what you typed *since* it was trained?
+     * Scores those messages with and without it. Numbers only (no text) are kept, on the
+     * Personalisation page and in the tap recording.
+     */
+    private suspend fun dailyModelCheck(modelInfo: ModelInfoLoader, locale: Locale, entries: List<org.futo.inputmethod.latin.xlm.HistoryLogForTraining>,
+                                        adapter: File?, modelName: String) {
+        if (adapter == null) return
+        try {
+            val since = PersonalisationStore.runs(applicationContext).filter { it.accepted && it.modelName == modelName }
+                .maxOfOrNull { it.timeStamp } ?: return
+            val lines = org.futo.inputmethod.latin.xlm.personal.TrainingDataBuilder.checkLines(entries, since)
+            if (lines.size < 15) return
+            val with = evaluateWith(modelInfo, locale, lines, adapter).personal ?: return
+            checkStillAllowed()
+            val without = evaluateWith(modelInfo, locale, lines, null).personal ?: return
+            val ratio = kotlin.math.exp((with - without).toDouble())
+            val numbers = linkedMapOf(
+                "words" to lines.size.toString(),
+                "sinceKeptRun" to since.toString(),
+                "withAdjustment" to "%.4f".format(with),
+                "withoutAdjustment" to "%.4f".format(without),
+                "timesMoreLikely" to "%.3f".format(ratio),
+            )
+            PersonalisationStore.addModelCheck(applicationContext, numbers)
+            org.futo.inputmethod.latin.tap.TapRecording.onModelCheck(applicationContext, numbers)
+        } catch (e: TrainingStoppedException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Daily model check failed", e)
+        }
+    }
+
     private fun recordTrainingError(e: Throwable) {
         try {
             val sw = java.io.StringWriter()
@@ -194,6 +227,8 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
 
             val started = System.currentTimeMillis()
             val currentAdapter = PersonalAdapterFiles.activeAdapter(modelFile)
+            dailyModelCheck(modelInfo, locale, entries, currentAdapter, modelFile.nameWithoutExtension)
+            checkStillAllowed()
             val before = evaluateWith(modelInfo, locale, data.heldOut, currentAdapter)
             val baseGeneral = if (currentAdapter == null) before.general
                 else evaluateWith(modelInfo, locale, emptyList(), null).general

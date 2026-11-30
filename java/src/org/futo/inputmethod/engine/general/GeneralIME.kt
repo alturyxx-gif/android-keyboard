@@ -135,6 +135,8 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
     init {
         // Tap plan: context-aware key detection gets the typing model and settings
         org.futo.inputmethod.latin.tap.TapPredictor.modelProvider = { languageModelFacilitator.getLanguageModelForGrammar() }
+        // Tap logging (voice edits): what the text looks like after you edited a transcription
+        org.futo.inputmethod.latin.tap.TapRecording.textBeforeCursor = { n -> inputLogic.mConnection.getTextBeforeCursor(n, 0) }
         org.futo.inputmethod.latin.tap.TapPredictor.dictionaryProvider = { prefix ->
             try {
                 dictionaryFacilitator.getValidNextCodePoints(org.futo.inputmethod.latin.common.ComposedData(
@@ -299,6 +301,7 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
         org.futo.inputmethod.latin.xlm.ModelLoadStats.enabled = context.getSetting(org.futo.inputmethod.latin.xlm.ShowModelTimings)
         liveGrammar.onStartInput()
         org.futo.inputmethod.latin.tap.TapPredictor.refreshSettings(context)
+        org.futo.inputmethod.latin.tap.TapRecording.onStartInput(context, helper.getCurrentEditorInfo())
         inputLogic.startInput(
             RichInputMethodManager.getInstance().combiningRulesExtraValueOfCurrentSubtype,
             settings.current

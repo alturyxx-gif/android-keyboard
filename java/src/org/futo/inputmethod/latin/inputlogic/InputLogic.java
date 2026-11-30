@@ -1199,7 +1199,8 @@ public final class InputLogic {
             mWordComposer.applyProcessedEvent(event);
             // Tap plan: statistics, mid-word fixes and (opt-in) tap recording
             org.futo.inputmethod.latin.tap.TapRecording.onLetter(mImeHelper.getContext(), codePoint,
-                    event.mX, event.mY, mWordComposer.size() - 1, null, isPrivateField(settingsValues));
+                    event.mX, event.mY, mWordComposer.size() - 1, null, isPrivateField(settingsValues),
+                    mWordComposer.size() == 1 && mSuggestedWords.isPrediction() ? tapStripWords(mSuggestedWords, false) : null);
             // If it's the first letter, make note of auto-caps state
             if (mWordComposer.isSingleLetter()) {
                 mWordComposer.setCapitalizedModeAtStartComposingTime(inputTransaction.mShiftState);
@@ -1236,6 +1237,10 @@ public final class InputLogic {
      * @param inputTransaction The transaction in progress.
      */
     private void handleSeparatorEvent(final Event event, final InputTransaction inputTransaction) {
+        // Tap logging: where the space bar was hit
+        if (event.mCodePoint == Constants.CODE_SPACE && Constants.isValidCoordinate(event.mX)) {
+            org.futo.inputmethod.latin.tap.TapRecording.onSpaceTap(mImeHelper.getContext(), event.mX, event.mY);
+        }
         // Tap plan: a space right after deleting a bottom-row letter was a missed space
         if (event.mCodePoint == Constants.CODE_SPACE && mWordComposer.isComposingWord() && !mWordComposer.isBatchMode()) {
             org.futo.inputmethod.latin.tap.TapRecording.onSpace(mImeHelper.getContext(), mWordComposer.size(),
@@ -1452,6 +1457,16 @@ public final class InputLogic {
      * @param inputTransaction The transaction in progress.
      */
     /** Password / incognito / no-learning fields: never record taps there. */
+    /** Tap logging: the words shown in the suggestion bar (up to 3, without the typed word) */
+    private static String[] tapStripWords(final SuggestedWords words, final boolean skipTyped) {
+        final java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        for (int i = skipTyped ? 1 : 0; i < words.size() && out.size() < 3; i++) {
+            final String w = words.getWord(i);
+            if (w != null && !w.isEmpty() && !out.contains(w)) out.add(w);
+        }
+        return out.toArray(new String[0]);
+    }
+
     private static boolean isPrivateField(final SettingsValues settingsValues) {
         return settingsValues.mInputAttributes.mNoLearning || settingsValues.mInputAttributes.mIsPasswordField;
     }
@@ -1494,9 +1509,11 @@ public final class InputLogic {
             final boolean hasPtr = lastIndex < ptrs.getPointerSize();
             org.futo.inputmethod.latin.tap.TapRecording.onBackspace(mImeHelper.getContext(), true, deleted,
                     hasPtr ? ptrs.getXCoordinates()[lastIndex] : -1, hasPtr ? ptrs.getYCoordinates()[lastIndex] : -1, lastIndex,
-                    typedSoFar.substring(0, Math.max(0, typedSoFar.length() - Character.charCount(Math.max(deleted, 1)))));
+                    typedSoFar.substring(0, Math.max(0, typedSoFar.length() - Character.charCount(Math.max(deleted, 1)))),
+                    event.isKeyRepeat(), deleteWholeWords);
         } else {
-            org.futo.inputmethod.latin.tap.TapRecording.onBackspace(mImeHelper.getContext(), false, 0, -1, -1, -1, "");
+            org.futo.inputmethod.latin.tap.TapRecording.onBackspace(mImeHelper.getContext(), tapWasComposing, 0, -1, -1, -1, "",
+                    event.isKeyRepeat(), deleteWholeWords);
         }
 
         if (mWordComposer.isComposingWord() && !mConnection.hasSelection()) {
@@ -2880,7 +2897,10 @@ public final class InputLogic {
                 chosenWordWithSuggestions, separatorString, ngramContext);
         org.futo.inputmethod.latin.tap.TapRecording.onCommit(mImeHelper.getContext(), tapTyped,
                 chosenWord.toString(), commitType == LastComposedWord.COMMIT_TYPE_MANUAL_PICK, tapBatch,
-                tapX, tapY, ngramContext.extractPrevWordsContext(), isPrivateField(settingsValues));
+                tapX, tapY, ngramContext.extractPrevWordsContext(), isPrivateField(settingsValues),
+                suggestedWords.mWillAutoCorrect && suggestedWords.size() > SuggestedWords.INDEX_OF_AUTO_CORRECTION
+                        ? suggestedWords.getWord(SuggestedWords.INDEX_OF_AUTO_CORRECTION) : null,
+                tapStripWords(suggestedWords, !suggestedWords.isPrediction()), suggestedWords.isPrediction());
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = System.currentTimeMillis() - startTimeMillis;
             Log.d(TAG, "commitChosenWord() : " + runTimeMillis + " ms to run "
