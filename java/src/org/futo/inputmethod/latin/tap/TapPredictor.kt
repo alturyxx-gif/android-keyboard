@@ -127,14 +127,14 @@ object TapPredictor {
      */
     @JvmStatic
     fun onInput(context: Context, prefix: String, prevWords: String?, dictValid: Set<Int>?,
-                afterBackspace: Boolean, isPrivate: Boolean, boostingOn: Boolean) {
+                afterBackspace: Boolean, isPrivate: Boolean, blockReason: String?) {
         val gen = ++generation
         snapshot = null
         overlayVersion++
         if (!enabled) { lastInfo = "off"; return }
         if (isPrivate) { lastInfo = "no prediction: private field"; return }
         if (afterBackspace) { lastInfo = "no prediction: after backspace (FUTO's behaviour)"; return }
-        if (!boostingOn) { lastInfo = "no prediction: smart key-hit detection off, or autocorrect off in this field"; return }
+        if (blockReason != null) { lastInfo = "no prediction: $blockReason"; return }
         val words = prevWords?.split(' ')?.filter { it.isNotBlank() && it != "<S>" }?.takeLast(12) ?: emptyList()
         val sentence = words.joinToString(" ")
         val valid = dictValid?.mapNotNull { cp -> Character.toLowerCase(cp).toChar().takeIf { it in 'a'..'z' } }?.toSet()

@@ -741,8 +741,10 @@ public final class InputLogic {
                 && settingsValues.mAutoCorrectionEnabledPerTextFieldSettings
                 // previous codepoint must have been a word codepoint (i.e. exclude boosting after backspace or symbols)
                 && wasWordCodePoint
-                // accessibility must not be enabled
-                && !AccessibilityUtils.getInstance().isAccessibilityEnabled()
+                // not with a screen reader's explore-by-touch (TalkBack): moving key areas would
+                // confuse it. (This used to be "any accessibility service", which includes
+                // password managers and automation apps, and silently turned boosting off.)
+                && !AccessibilityUtils.getInstance().isTouchExplorationEnabled()
         ) {
             boostedCodePoints = mSuggest.getValidNextCodePoints(mWordComposer);
         }
@@ -760,12 +762,14 @@ public final class InputLogic {
                         settingsValues.mSpacingAndPunctuations, composing ? 2 : 1);
                 prevWords = ctx.extractPrevWordsContext();
             }
+            final String blockReason =
+                    !settingsValues.mUseDictionaryKeyBoosting ? "Smart key-hit detection is off (Text Prediction settings)"
+                    : !settingsValues.mAutoCorrectionEnabledPerTextFieldSettings ? "this app's text field asks for no autocorrect"
+                    : AccessibilityUtils.getInstance().isTouchExplorationEnabled() ? "a screen reader (explore by touch) is on"
+                    : !(composing || atWordStart) ? "not in a word"
+                    : null;
             org.futo.inputmethod.latin.tap.TapPredictor.onInput(mImeHelper.getContext(), prefix, prevWords,
-                    boostedCodePoints, wasBackspace, isPrivateField(settingsValues),
-                    settingsValues.mUseDictionaryKeyBoosting
-                            && settingsValues.mAutoCorrectionEnabledPerTextFieldSettings
-                            && !AccessibilityUtils.getInstance().isAccessibilityEnabled()
-                            && (composing || atWordStart));
+                    boostedCodePoints, wasBackspace, isPrivateField(settingsValues), blockReason);
         }
     }
 
