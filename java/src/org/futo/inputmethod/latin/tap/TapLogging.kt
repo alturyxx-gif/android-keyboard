@@ -207,8 +207,14 @@ class VoiceEdits(private val clock: () -> Long = System::currentTimeMillis) {
 
 /** Item 14: settings that affect accuracy, written when they change. */
 object SettingsSnapshot {
-    /** True when [now] differs from [last] in anything except the time */
-    fun changed(last: Map<String, String>?, now: Map<String, String>): Boolean = last != now
+    /** Recorded, but changing on their own doesn't make a new snapshot (they change all the time) */
+    val IGNORED = setOf("touchModelTaps", "predictorModel")
+
+    /** True when a setting that matters changed ("?" = not known yet, never a change) */
+    fun changed(last: Map<String, String>?, now: Map<String, String>): Boolean {
+        if (last == null) return true
+        return now.any { (k, v) -> k !in IGNORED && v != "?" && last[k] != v }
+    }
 }
 
 /**

@@ -324,3 +324,76 @@ class WordTapsTest {
         assertEquals(listOf("d7"), w.take(1)!!.map { it.decision })
     }
 }
+
+class SettingsSnapshotTest {
+    private val base = mapOf("strength" to "1.50", "keyBoostingBlocked" to "none", "keyboardSize" to "1426x830",
+        "touchModelTaps" to "1000", "predictorModel" to "loaded")
+
+    @Test fun onlyRealChangesCount() {
+        assertTrue(SettingsSnapshot.changed(null, base))
+        assertFalse(SettingsSnapshot.changed(base, base + ("touchModelTaps" to "1050")))
+        assertFalse(SettingsSnapshot.changed(base, base + ("predictorModel" to "loading")))
+        assertFalse(SettingsSnapshot.changed(base, base + ("keyboardSize" to "?")))
+        assertTrue(SettingsSnapshot.changed(base, base + ("keyBoostingBlocked" to "a screen reader (explore by touch) is on")))
+        assertTrue(SettingsSnapshot.changed(base, base + ("strength" to "1.10")))
+    }
+}
+
+class TouchAheadTrackerTest {
+    private var now = 0L
+    private val t = TouchAheadTracker { now }
+    private fun predict(d: TouchAheadTracker.Down) = (d as TouchAheadTracker.Down.Predict).prefix
+
+    @Test fun predictionStartsAtTouch() {
+        t.onInput("see you", "h")                 // "h" went in
+        assertEquals("he", predict(t.onTouch('e'))) // touching e: predict the letter after "he" now
+        assertEquals(TouchAheadTracker.Lift.ATTACH, t.onInput("see you", "he")) // e lifts: same word
+    }
+
+    @Test fun twoThumbsOverlapping() {
+        t.onInput("see you", "h")
+        assertEquals("he", predict(t.onTouch('e')))
+        assertEquals("hel", predict(t.onTouch('l')))   // l touched before e lifted
+        assertEquals(TouchAheadTracker.Lift.KEEP, t.onInput("see you", "he"))    // e lifts: "hel" is already running
+        assertEquals(TouchAheadTracker.Lift.ATTACH, t.onInput("see you", "hel")) // l lifts
+        assertEquals("hell", predict(t.onTouch('l')))
+    }
+
+    @Test fun keyChangedOnLiftMeansPredictAgain() {
+        t.onInput("see you", "h")
+        t.onTouch('w')
+        assertEquals(TouchAheadTracker.Lift.NORMAL, t.onInput("see you", "he")) // it was e after all
+        assertEquals("hel", predict(t.onTouch('l')))
+    }
+
+    @Test fun spaceStartsANewWordInTheSentence() {
+        t.onInput("see", "you")
+        assertEquals(TouchAheadTracker.Down.WordStart, t.onTouch(' '))
+        assertEquals("t", predict(t.onTouch('t')).let { it })
+        // the space lifts: new word, sentence now includes "you"
+        assertEquals(TouchAheadTracker.Lift.KEEP, t.onInput("see you", ""))
+        assertEquals(TouchAheadTracker.Lift.ATTACH, t.onInput("see you", "t"))
+    }
+
+    @Test fun autocorrectChangingTheWordMeansPredictAgain() {
+        t.onInput("see", "yuo")
+        t.onTouch(' ')
+        t.onTouch('t')
+        // autocorrect turned "yuo" into "you": the sentence differs from the guess
+        assertEquals(TouchAheadTracker.Lift.NORMAL, t.onInput("see you", ""))
+    }
+
+    @Test fun heldOrCancelledTouchesAreForgotten() {
+        t.onInput("see you", "h")
+        t.onTouch('e')                    // held: becomes accents, no letter
+        now += TouchAheadTracker.STALE_MS + 1
+        assertEquals("ho", predict(t.onTouch('o'))) // builds on "h", not "he"
+    }
+
+    @Test fun nothingWhenPredictionsAreOff() {
+        t.onInput(null, null)
+        assertEquals(TouchAheadTracker.Down.None, t.onTouch('e'))
+        t.onInput("a", "b")
+        assertEquals(TouchAheadTracker.Down.None, t.onTouch(null)) // shift, symbols...
+    }
+}

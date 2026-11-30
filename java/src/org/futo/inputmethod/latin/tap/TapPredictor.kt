@@ -117,9 +117,27 @@ object TapPredictor {
         overlayVersion++
     }
 
-    /** The result for the latest key press, or null (use FUTO's behaviour). */
+    /**
+     * The prediction for the tap being decided, or null (use FUTO's behaviour). A finger that's
+     * already down keeps the prediction it touched down with: the newer one is for the letter
+     * after it (it was started when that finger touched).
+     */
     @JvmStatic
-    fun current(): Snapshot? = snapshot?.takeIf { it.generation == generation }
+    fun current(): Snapshot? {
+        val p = activePointer
+        if (p >= 0) synchronized(pointerSnapshots) { if (pointerSnapshots.containsKey(p)) return pointerSnapshots[p] }
+        return snapshot?.takeIf { it.generation == generation }
+    }
+
+    @Volatile private var activePointer = -1
+    private val pointerSnapshots = HashMap<Int, Snapshot?>()
+
+    /** Set by the touch code while it detects the key for one finger (-1 = none) */
+    @JvmStatic
+    fun setActivePointer(pointer: Int) { activePointer = pointer }
+
+    @JvmStatic
+    fun onTouchUp(pointer: Int) { synchronized(pointerSnapshots) { pointerSnapshots.remove(pointer) } }
 
     /**
      * Called after every key event. [prefix]: letters of the word being typed ("" at the start
@@ -128,6 +146,18 @@ object TapPredictor {
     @JvmStatic
     fun onInput(context: Context, prefix: String, prevWords: String?, dictValid: Set<Int>?,
                 afterBackspace: Boolean, isPrivate: Boolean, blockReason: String?) {
+        val words = prevWords?.split(' ')?.filter { it.isNotBlank() && it != "<S>" }?.takeLast(12) ?: emptyList()
+        val sentence = words.joinToString(" ")
+        val valid = dictValid?.mapNotNull { cp -> Character.toLowerCase(cp).toChar().takeIf { it in 'a'..'z' } }?.toSet()
+        val usable = enabled && !isPrivate && !afterBackspace && blockReason == null
+        // Was this letter's prediction already started when the finger touched the key?
+        val lift = ahead.onInput(if (usable) sentence else null, if (usable) prefix else null)
+        if (usable && lift == TouchAheadTracker.Lift.KEEP) return // another finger is already down further ahead
+        if (usable && lift == TouchAheadTracker.Lift.ATTACH) {
+            if (prefix.isNotEmpty()) attachDictionary(generation, valid)
+            return
+        }
+
         val gen = ++generation
         snapshot = null
         overlayVersion++
@@ -136,13 +166,43 @@ object TapPredictor {
         if (afterBackspace) { lastInfo = "no prediction: after backspace (FUTO's behaviour)"; return }
         lastBlockReason = blockReason ?: "none"
         if (blockReason != null) { lastInfo = "no prediction: $blockReason"; return }
-        val words = prevWords?.split(' ')?.filter { it.isNotBlank() && it != "<S>" }?.takeLast(12) ?: emptyList()
-        val sentence = words.joinToString(" ")
-        val valid = dictValid?.mapNotNull { cp -> Character.toLowerCase(cp).toChar().takeIf { it in 'a'..'z' } }?.toSet()
         // A word's first letter is barely predictable (the best guess is typically only 10-15%),
         // so predictions only start from the second letter; the first uses your touch model only.
         // (This also covers empty messages, and apps that report odd text before the cursor.)
         if (prefix.isEmpty()) { lastInfo = "no prediction: first letter of a word (touch model only)"; return }
+        request(gen, sentence, prefix, valid)
+    }
+
+    /**
+     * A finger touched a key ([code]: what it will type). The prediction for the letter after it
+     * starts now rather than when the finger lifts, so a second thumb landing quickly still gets
+     * it. Called right after key detection decided the touched key.
+     */
+    @JvmStatic
+    fun onTouchDown(pointer: Int, code: Int) {
+        if (!enabled) return
+        // This finger's key was just decided with the current prediction: it keeps that one
+        synchronized(pointerSnapshots) { pointerSnapshots[pointer] = snapshot?.takeIf { it.generation == generation } }
+        val ch = when {
+            code == ' '.code -> ' '
+            code > 0 && Character.isLetter(code) -> Character.toLowerCase(code).toChar()
+            else -> null
+        }
+        when (val d = ahead.onTouch(ch)) {
+            is TouchAheadTracker.Down.Predict -> {
+                val gen = ++generation
+                snapshot = null
+                overlayVersion++
+                request(gen, d.sentence, d.prefix, null)
+            }
+            TouchAheadTracker.Down.WordStart -> { ++generation; snapshot = null; overlayVersion++ }
+            TouchAheadTracker.Down.None -> {}
+        }
+    }
+
+    private val ahead = TouchAheadTracker()
+
+    private fun request(gen: Int, sentence: String, prefix: String, valid: Set<Char>?) {
         val urdu = RomanUrdu.isMostlyRomanUrdu("$sentence $prefix")
         // Only the newest request matters: if the predictor is busy, this replaces any request
         // still waiting, so fast typing never builds up a queue
@@ -152,6 +212,24 @@ object TapPredictor {
             predictorThread.execute { drain() }
         }
     }
+
+    /** The finger lifted on the expected key: add the dictionary's valid next letters. */
+    private fun attachDictionary(gen: Int, valid: Set<Char>?) {
+        if (valid == null) return
+        synchronized(publishLock) {
+            validFor = gen to valid
+            val c = lastComputed
+            if (c != null && c.gen == gen && generation == gen) {
+                snapshot = Snapshot(gen, c.prefix, LetterMix.combine(c.lm, valid, c.personal, c.prefix))
+                overlayVersion++
+            }
+        }
+    }
+
+    private class Computed(val gen: Int, val prefix: String, val lm: FloatArray?, val personal: List<Pair<String, Int>>)
+    private val publishLock = Any()
+    @Volatile private var validFor: Pair<Int, Set<Char>>? = null
+    @Volatile private var lastComputed: Computed? = null
 
     private data class Request(val gen: Int, val sentence: String, val prefix: String, val valid: Set<Char>?, val urdu: Boolean)
     @Volatile private var pendingRequest: Request? = null
@@ -177,7 +255,7 @@ object TapPredictor {
                 val t0 = System.nanoTime()
                 val model = if (req.urdu) null else ownModelOrStartLoading()
                 val lm = model?.nextLetterProbsLocked(req.sentence, req.prefix)
-                val probs = LetterMix.combine(lm, req.valid, personalCompletions(req.prefix, req.urdu), req.prefix)
+                val personal = personalCompletions(req.prefix, req.urdu)
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 val source = when {
                     req.urdu -> "Roman Urdu: dictionary"
@@ -185,13 +263,19 @@ object TapPredictor {
                     model != null -> "model gave nothing; dictionary only"
                     else -> "model not loaded; dictionary only"
                 }
+                val probs = synchronized(publishLock) {
+                    // The dictionary's view may have arrived while we computed (finger lifted)
+                    val valid = req.valid ?: validFor?.takeIf { it.first == req.gen }?.second
+                    val p = LetterMix.combine(lm, valid, personal, req.prefix)
+                    lastComputed = Computed(req.gen, req.prefix, lm, personal)
+                    if (generation == req.gen) {
+                        snapshot = Snapshot(req.gen, req.prefix, p)
+                    }
+                    p
+                }
                 lastInfo = "'${req.prefix}': " + describe(probs) + " · $source · ${ms} ms · strength " +
                     "%.2f".format(strength * TapKeyFeedback.strengthMultiplier())
                 overlayVersion++
-                if (generation == req.gen) {
-                    snapshot = Snapshot(req.gen, req.prefix, probs)
-                    overlayVersion++
-                }
             }
         } catch (e: Throwable) {
             Log.w(TAG, "Next-letter prediction failed", e)

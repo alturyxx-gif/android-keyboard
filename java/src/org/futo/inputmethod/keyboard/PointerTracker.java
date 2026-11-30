@@ -410,7 +410,17 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
     }
 
     public Key getKeyOn(final int x, final int y) {
-        return mKeyDetector.detectHitKey(x, y);
+        return detectKeyAsThisPointer(x, y);
+    }
+
+    /** Key detection for this finger: it keeps the prediction it touched down with (see TapPredictor) */
+    private Key detectKeyAsThisPointer(final int x, final int y) {
+        org.futo.inputmethod.latin.tap.TapPredictor.setActivePointer(mPointerId);
+        try {
+            return mKeyDetector.detectHitKey(x, y);
+        } finally {
+            org.futo.inputmethod.latin.tap.TapPredictor.setActivePointer(-1);
+        }
     }
 
     private void setReleasedKeyGraphics(@Nullable final Key key, final boolean withAnimation) {
@@ -515,7 +525,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         mBogusMoveEventDetector.onMoveKey(getDistance(x, y, mLastX, mLastY));
         mLastX = x;
         mLastY = y;
-        return mKeyDetector.detectHitKey(x, y);
+        return detectKeyAsThisPointer(x, y);
     }
 
     private Key onMoveKey(final int x, final int y) {
@@ -635,6 +645,9 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         case MotionEvent.ACTION_DOWN:
         case MotionEvent.ACTION_POINTER_DOWN:
             onDownEvent(x, y, eventTime, keyDetector);
+            // Start predicting the letter after this one now, not when the finger lifts
+            org.futo.inputmethod.latin.tap.TapPredictor.onTouchDown(mPointerId,
+                    mCurrentKey != null ? mCurrentKey.getCode() : Constants.NOT_A_CODE);
             // Tap logging: press time and touch size (key-detection coordinates, like the letter events)
             org.futo.inputmethod.latin.tap.TapRecording.onTouchDown(mPointerId, eventTime,
                     mKeyDetector.getTouchX(x), mKeyDetector.getTouchY(y), me.getTouchMajor(index));
@@ -643,8 +656,10 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         case MotionEvent.ACTION_POINTER_UP:
             org.futo.inputmethod.latin.tap.TapRecording.onTouchUp(mPointerId, eventTime);
             onUpEvent(x, y, eventTime);
+            org.futo.inputmethod.latin.tap.TapPredictor.onTouchUp(mPointerId);
             break;
         case MotionEvent.ACTION_CANCEL:
+            org.futo.inputmethod.latin.tap.TapPredictor.onTouchUp(mPointerId);
             onCancelEvent(x, y, eventTime);
             break;
         }
