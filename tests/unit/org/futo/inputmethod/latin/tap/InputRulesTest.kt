@@ -213,3 +213,94 @@ class WordMergeTest {
         assertFalse(WordMerge.applies(c, "evening", "ingg", "good eve ingg"))
     }
 }
+
+class ApostropheFixTest {
+    private val words = mapOf("how'd" to 74, "how's" to 135, "hows" to 35, "I'm" to 250, "don't" to 240, "they'd" to 90,
+        "we're" to 200, "were" to 230)
+    private val isWord = { w: String -> w in words }
+    private val freq = { w: String -> words[w] ?: -1 }
+
+    @Test fun addsTheMissingApostrophe() {
+        assertEquals("how'd", ApostropheFix.find("howd", isWord, freq))
+        assertEquals("How'd", ApostropheFix.find("Howd", isWord, freq))
+        assertEquals("don't", ApostropheFix.find("dont", isWord, freq))
+        assertEquals("they'd", ApostropheFix.find("theyd", isWord, freq))
+        assertEquals("I'm", ApostropheFix.find("im", isWord, freq))
+    }
+
+    @Test fun nothingWithoutAMatch() {
+        assertNull(ApostropheFix.find("hoxd", isWord, freq))
+        assertNull(ApostropheFix.find("h0wd", isWord, freq))
+    }
+}
+
+class NumberRowSlipTest {
+    private val words = mapOf("deep" to 135, "dive" to 111, "deprive" to 90, "hello" to 200, "time" to 220, "ti" to 10,
+        "me" to 230, "i" to 255)
+    private val isWord = { w: String -> w.lowercase() in words }
+    private val freq = { w: String -> words[w.lowercase()] ?: -1 }
+    private val qwerty = NumberRowSlip.below(
+        "1234567890".mapIndexed { i, d -> d to (i * 10f + 5f) },
+        "qwertyuiop".mapIndexed { i, c -> c to (i * 10f + 5f) })
+
+    @Test fun digitsMapToTheLetterBelow() {
+        assertEquals('i', qwerty['8']); assertEquals('q', qwerty['1']); assertEquals('p', qwerty['0'])
+        // a shifted number row still picks the nearest letter
+        val shifted = NumberRowSlip.below(listOf('8' to 77f), "qwertyuiop".mapIndexed { i, c -> c to (i * 10f + 5f) })
+        assertEquals('i', shifted['8'])
+    }
+
+    @Test fun onlyDigitsBetweenLetters() {
+        assertTrue(NumberRowSlip.applies("deepd8ve"))
+        assertTrue(NumberRowSlip.applies("h3llo"))
+        assertFalse(NumberRowSlip.applies("b4"))
+        assertFalse(NumberRowSlip.applies("covid19"))
+        assertFalse(NumberRowSlip.applies("2nd"))
+        assertFalse(NumberRowSlip.applies("hello"))
+    }
+
+    @Test fun findsTheWordOrTwoWords() {
+        assertEquals("hello", NumberRowSlip.correction("h3llo", qwerty, isWord, freq))
+        assertEquals("deep dive", NumberRowSlip.correction("deepd8ve", qwerty, isWord, freq))
+        assertEquals("time", NumberRowSlip.correction("t8me", qwerty, isWord, freq))
+        assertNull(NumberRowSlip.correction("gr8t", qwerty, isWord, freq))
+    }
+}
+
+class StricterJoinTest {
+    private val f = mapOf("rest" to 150, "restive" to 70, "ive" to 60, "I've" to 200, "eve" to 104, "evening" to 130, "in" to 210)
+    private val isWord = { w: String -> w in f || w.lowercase() in f }
+    private val freq = { w: String -> f[w] ?: f[w.lowercase()] ?: -1 }
+
+    @Test fun aSlipOfACommonerWordIsFixedNotJoined() {
+        // "ivw" is a slip of "ive"/"I've": fixed as itself, never joined into "restivw"-like words
+        assertEquals(200, WordMerge.slipOf("ivw", listOf("I've", "ice"), freq))
+        assertNull(WordMerge.slipOf("ing", listOf("in", "king", "wing"), freq)) // only different lengths
+        val c = WordMerge.find("good eve ", "ing", setOf('c', 'v', 'b', 'n'), isWord, freq, false, listOf("in", "king"))!!
+        assertTrue(c.autocorrect)
+    }
+}
+
+class StillTypingSplitTest {
+    private val known = mapOf("auto" to 120, "or" to 230, "autocorrect" to 60, "deep" to 135, "dive" to 111, "deprive" to 90)
+    private fun engine(typed: String, continues: Boolean) = object : FuzzySplit.Engine {
+        override fun suggest(start: Int, end: Int, previousWord: String?): List<String> {
+            val t = typed.substring(start, end).lowercase()
+            return known.keys.sortedBy { FuzzySplit.completionDistance(t, it) }.take(3)
+        }
+        override fun isWord(word: String) = word.lowercase() in known
+        override fun frequency(word: String) = known[word.lowercase()] ?: -1
+        override fun couldContinue() = continues
+    }
+
+    @Test fun aHalfTypedWordIsNeverSplitByAutocorrect() {
+        val r = FuzzySplit.find("autocorr", setOf('c', 'v', 'b', 'n'), engine("autocorr", true), null)
+        assertTrue(r == null || !r.autocorrect)
+    }
+
+    @Test fun unfinishedLettersAreNotMistakes() {
+        assertEquals(0f, FuzzySplit.completionDistance("autocorr", "autocorrect"))
+        // only letters after the end are free; a changed letter still counts
+        assertEquals(1f, FuzzySplit.completionDistance("autocorr", "autocarr"))
+    }
+}

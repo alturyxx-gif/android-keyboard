@@ -430,7 +430,9 @@ public class LanguageModelFacilitator(
         if(trainingEnabled) {
             addInstantSuggestions(suggestionResults, typedWord, sentenceSoFar, protectTyped)
         }
-        if(!protectTyped) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar, values)
+        val exactFixAdded = !protectTyped && (addApostropheFix(suggestionResults, typedWord, sentenceSoFar, suggestedWordsDictList)
+                || addNumberRowFix(suggestionResults, typedWord))
+        if(!protectTyped && !exactFixAdded) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar, values)
         addWordMerge(suggestionResults, typedWord, values, protectTyped, suggestedWordsDictList)
         // Tapping a word you typed earlier that autocorrect changed: offer what you typed first
         // (a word picked up again is never autocorrected, so this only shows it)
@@ -452,7 +454,8 @@ public class LanguageModelFacilitator(
             locale,
             suggestionResults,
             settingsValues.mAutoCorrectionThreshold,
-            settingsValues.mIsNumberRowEnabled
+            // A digit slipped in from the number row may be autocorrected (it's a typo, not a number)
+            settingsValues.mIsNumberRowEnabled || numberRowFixFor == typedWord
         )
 
 
@@ -472,6 +475,58 @@ public class LanguageModelFacilitator(
 
 
         return suggestedWords
+    }
+
+    /** The typed word that [addNumberRowFix] last added a correction for */
+    @Volatile private var numberRowFixFor: String? = null
+
+    private fun top(results: SuggestionResults) = results.maxOfOrNull { it.mScore } ?: 0
+
+    /** The fix becomes the middle suggestion: what space applies (undone by backspace) */
+    private fun addAsAutocorrection(results: SuggestionResults, word: String) {
+        results.add(SuggestedWordInfo(word, "", maxOf(top(results), 0) + 3,
+            SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
+            null, 0, 0))
+    }
+
+    /** "howd" -> "how'd" (see [org.futo.inputmethod.latin.tap.ApostropheFix]) */
+    private fun addApostropheFix(results: SuggestionResults, typedWord: String, sentenceSoFar: String,
+                                 dictWords: List<SuggestedWordInfo>): Boolean {
+        if(typedWord.length < 2 || !typedWord.all { it.isLetter() }) return false
+        return try {
+            if(inputLogic.mWordComposer.isAttachedToNonWord) return false
+            if(RomanUrdu.isMostlyRomanUrdu("$sentenceSoFar $typedWord")) return false
+            // Typed is a word already ("hows", "ill", "were"): nothing to fix
+            if(dictionaryFacilitator.isValidSpellingWord(typedWord) || dictionaryFacilitator.isValidSpellingWord(typedWord.lowercase())) return false
+            if(dictWords.any { it.mWord.equals(typedWord, ignoreCase = true) }) return false
+            val fix = org.futo.inputmethod.latin.tap.ApostropheFix.find(typedWord,
+                { dictionaryFacilitator.isValidSpellingWord(it) }, { dictionaryFacilitator.getFrequency(it) }) ?: return false
+            addAsAutocorrection(results, fix)
+            true
+        } catch(e: Exception) {
+            Log.w(TAG, "Apostrophe fix failed", e); false
+        }
+    }
+
+    /** "deepd8ve" -> "deep dive" (see [org.futo.inputmethod.latin.tap.NumberRowSlip]) */
+    private fun addNumberRowFix(results: SuggestionResults, typedWord: String): Boolean {
+        numberRowFixFor = null
+        if(!org.futo.inputmethod.latin.tap.NumberRowSlip.applies(typedWord)) return false
+        return try {
+            if(inputLogic.mWordComposer.isAttachedToNonWord) return false
+            // A word with digits you've typed and kept before ("h3llo" on purpose), or a real one
+            val memory = PersonalisationStore.memory
+            if(maxOf(memory.count(typedWord), memory.count(typedWord.lowercase())) >= 1) return false
+            if(dictionaryFacilitator.isValidSpellingWord(typedWord)) return false
+            val map = org.futo.inputmethod.latin.tap.NumberRowSlip.lettersBelow(keyboardSwitcher.keyboard)
+            val fix = org.futo.inputmethod.latin.tap.NumberRowSlip.correction(typedWord, map,
+                { dictionaryFacilitator.isValidSpellingWord(it) }, { dictionaryFacilitator.getFrequency(it) }) ?: return false
+            addAsAutocorrection(results, fix)
+            numberRowFixFor = typedWord
+            true
+        } catch(e: Exception) {
+            Log.w(TAG, "Number row fix failed", e); false
+        }
     }
 
     /**
@@ -540,7 +595,9 @@ public class LanguageModelFacilitator(
                 val common = split.split(' ').all { w ->
                     w.length == 1 || dictionaryFacilitator.getFrequency(w) >= MIN_SPLIT_WORD_FREQUENCY
                 }
-                if (common) {
+                // Still the start of a real word ("autocorr"): only offered, below the full word
+                val stillTyping = try { dictionaryFacilitator.getValidNextCodePoints(values.composedData).isNotEmpty() } catch (e: Exception) { false }
+                if (common && !stillTyping) {
                     results.add(SuggestedWordInfo(split, "", maxOf(top, 0) + 1,
                         SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
                         null, 0, 0))
@@ -595,7 +652,7 @@ public class LanguageModelFacilitator(
             val letters = org.futo.inputmethod.latin.tap.MissedSpaceSplit.splitLetters(keyboardSwitcher.keyboard)
             val c = org.futo.inputmethod.latin.tap.WordMerge.find(lastLine, typedWord, letters,
                 { dictionaryFacilitator.isValidSpellingWord(it) }, { dictionaryFacilitator.getFrequency(it) },
-                typedIsWord) ?: return
+                typedIsWord, dictWords.sortedByDescending { it.mScore }.map { it.mWord }) ?: return
             val top = results.maxOfOrNull { it.mScore } ?: 0
             if(c.autocorrect) {
                 results.add(SuggestedWordInfo(c.merged, "", maxOf(top, 0) + 2,

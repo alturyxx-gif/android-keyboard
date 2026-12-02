@@ -26,9 +26,10 @@ object WordMerge {
      * [textBefore]: the text before the cursor (with or without the typed piece at its end).
      * [isWord] is the dictionary check; [frequency] 0..255, negative if unknown.
      * [typedIsWord]: the piece being typed is a word on its own (then the join is only offered).
+     * [typedSuggestions]: the dictionary's corrections for the piece, best first.
      */
     fun find(textBefore: String, typed: String, letters: Set<Char>, isWord: (String) -> Boolean,
-             frequency: (String) -> Int, typedIsWord: Boolean): Candidate? {
+             frequency: (String) -> Int, typedIsWord: Boolean, typedSuggestions: List<String> = emptyList()): Candidate? {
         if (typed.isEmpty() || !typed.all { it.isLetter() }) return null
         val before = if (textBefore.endsWith(typed)) textBefore.dropLast(typed.length) else textBefore
         // Exactly one space between the pieces
@@ -55,8 +56,22 @@ object WordMerge {
         }
         val merged = best ?: return null
         // 1-2 letter pieces ("re", "ts") are often meant as they are: only offered
-        val auto = !typedIsWord && typed.length >= 3 && bestFreq >= AUTO_FREQUENCY
+        val auto = !typedIsWord && typed.length >= 3 && bestFreq >= AUTO_FREQUENCY &&
+            slipOf(typed, typedSuggestions, frequency).let { it == null || it < bestFreq }
         return Candidate(merged, "$prev ", typed, auto)
+    }
+
+    /**
+     * The piece is one slipped letter away from a word ("ivw" -> "ive"/"I've", same length, one
+     * letter changed or two swapped): that word's frequency, or null. A typo of a word gets fixed
+     * as itself rather than joined, unless the joined word is more common.
+     */
+    fun slipOf(typed: String, suggestions: List<String>, frequency: (String) -> Int): Int? {
+        val t = typed.lowercase()
+        return suggestions.take(3).filter { s ->
+            val w = s.replace("'", "").lowercase()
+            w.length == t.length && w != t && FuzzySplit.editDistance(t, w) <= 1f
+        }.maxOfOrNull { maxOf(frequency(it), frequency(it.lowercase())) }
     }
 
     /** At commit: true when [committed] is the pending join for [typed] and the text still matches */

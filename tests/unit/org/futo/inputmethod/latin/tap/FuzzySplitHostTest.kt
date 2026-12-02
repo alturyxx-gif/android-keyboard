@@ -200,4 +200,77 @@ class FuzzySplitHostTest {
         val r = FuzzySplit.find("spacebar", letters, engine(host, "spacebar"), null)
         assertEquals("space bar", r?.text)
     }
+
+    @Test fun twoCleanWordsBeatATwoLetterFix() {
+        val host = HostDictionary.open()
+        assumeTrue(host != null); host!!
+        val r = FuzzySplit.find("deepdive", letters, engine(host, "deepdive"), null)
+        assertEquals("deep dive", r?.text)
+        assertTrue(r!!.autocorrect)
+    }
+
+    @Test fun halfTypedWordsAreNeverSplitByAutocorrect() {
+        val host = HostDictionary.open()
+        assumeTrue(host != null); host!!
+        val r = FuzzySplit.find("autocorr", letters, engine(host, "autocorr"), null)
+        assertTrue("autocorr -> ${r?.text}", r == null || !r.autocorrect)
+        // Every everyday word, cut off after 5+ letters
+        val bad = ArrayList<String>()
+        for (w in words(text).distinct().filter { it.length >= 7 }) for (n in 5 until w.length) {
+            val p = w.substring(0, n)
+            val e = engine(host, p)
+            if (!e.couldContinue()) continue
+            val res = FuzzySplit.find(p, letters, e, null)
+            if (res != null && res.autocorrect) bad.add("$p -> ${res.text}")
+        }
+        assertTrue("half-typed words split: $bad", bad.isEmpty())
+    }
+
+    @Test fun numberRowSlipsOnTheRealDictionary() {
+        val host = HostDictionary.open()
+        assumeTrue(host != null); host!!
+        val map = NumberRowSlip.below("1234567890".mapIndexed { i, d -> d to i * 10f }, "qwertyuiop".mapIndexed { i, c -> c to i * 10f })
+        val isW = { w: String -> host.isValid(w) }
+        val fr = { w: String -> host.dict.getFrequency(w) }
+        assertEquals("deep dive", NumberRowSlip.correction("deepd8ve", map, isW, fr))
+        assertEquals("hello", NumberRowSlip.correction("h3llo", map, isW, fr))
+        assertEquals("something", NumberRowSlip.correction("someth8ng", map, isW, fr))
+        // Every everyday word with one top-row letter typed as the digit above it
+        val back = map.entries.associate { (d, l) -> l to d }
+        var cases = 0; var right = 0
+        for (w in words(text).distinct().filter { it.length >= 3 }) for (k in 1 until w.length - 1) {
+            val d = back[w[k]] ?: continue
+            cases++
+            if (NumberRowSlip.correction(w.substring(0, k) + d + w.substring(k + 1), map, isW, fr) == w) right++
+        }
+        println("NUMBERROW right=$right of $cases")
+        assertTrue(right >= cases * 0.98)
+    }
+
+    @Test fun apostropheWordsTypedWithoutTheApostrophe() {
+        val host = HostDictionary.open()
+        assumeTrue(host != null); host!!
+        val isW = { w: String -> host.isValid(w) }
+        val fr = { w: String -> host.dict.getFrequency(w) }
+        val all = ArrayList<String>()
+        var token = 0
+        do {
+            val r = host.dict.getNextWordProperty(token)
+            r.mWordProperty?.mWord?.let { if (it.contains('\'') && it.count { c -> c == '\'' } == 1 && !it.startsWith("'") && !it.endsWith("'")) all.add(it) }
+            token = r.mNextToken
+        } while (token != 0)
+        var cases = 0; var right = 0; val wrong = ArrayList<String>()
+        for (w in all) {
+            val typed = w.replace("'", "")
+            // Lowercase words only: names ("Adele's") typed lowercase are left alone
+            if (w.first().isUpperCase() && !w.startsWith("I'")) continue
+            if (isW(typed) || isW(typed.lowercase()) || fr(w) < 40) continue
+            cases++
+            val got = ApostropheFix.find(typed.lowercase(), isW, fr)
+            if (got != null && got.equals(w, ignoreCase = true)) right++ else wrong.add("$typed -> $got ($w)")
+        }
+        println("APOSTROPHE right=$right of $cases wrong=${wrong.take(30)}")
+        assertTrue(cases > 50)
+        assertTrue(right >= cases * 0.95)
+    }
 }

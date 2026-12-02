@@ -70,12 +70,22 @@ object FuzzySplit {
         val best = ranked.firstOrNull() ?: return null
         // Too far from what was typed to be a believable fix
         if (best.edits > maxEdits(typed.length) + (best.words.size - 2)) return null
-        val single = ranked(engine, lower, engine.suggest(0, typed.length, previousWord)).firstOrNull()?.second ?: Float.MAX_VALUE
+        // Letters you haven't typed yet ("autocorr" -> "autocorrect") aren't mistakes
+        val singleBest = ranked(engine, lower, engine.suggest(0, typed.length, previousWord), completion = true).firstOrNull()
+        val single = singleBest?.second ?: Float.MAX_VALUE
         if (best.cost > single + OFFER_SLACK) return null
         val second = ranked.getOrNull(1)
         val close = second != null && second.cost - best.cost < CLOSE_CALL
         val alt = second?.takeIf { close && it.cost <= single + OFFER_SLACK }?.let { matchCase(typed, it.words.joinToString(" ")) }
-        return Result(matchCase(typed, best.words.joinToString(" ")), best.cost + AUTO_MARGIN <= single && !close,
+        // Two real, common words with no letter changed ("deepdive" -> "deep dive") beat one word
+        // that needs two or more letters changed ("deprive")
+        val letterEdits = best.edits - (best.words.size - 1)
+        val clean = letterEdits <= 0f && best.words.all { w -> w.length == 1 || engine.frequency(w) >= CLEAN_PAIR_FREQUENCY }
+        val singleEdits = singleBest?.let { completionDistance(lower, it.first.lowercase()) } ?: Float.MAX_VALUE
+        val beatsSingle = best.cost + AUTO_MARGIN <= single || (clean && singleEdits >= 2f)
+        // Still the start of a real word ("autocorr"): offered, never applied, and never ahead of it
+        val stillTyping = engine.couldContinue()
+        return Result(matchCase(typed, best.words.joinToString(" ")), beatsSingle && !close && !stillTyping,
             best.cost, single, alt)
     }
 
@@ -132,7 +142,14 @@ object FuzzySplit {
     fun maxEdits(length: Int) = 1 + ceil(length / 4.0).toInt()
 
     /** Candidates for one typed piece, cheapest first: (word, cost) */
-    private fun ranked(engine: Engine, typedPart: String, suggestions: List<String>): List<Pair<String, Float>> {
+    /** Edit distance, with letters added after everything typed counting 0 (a word not finished yet) */
+    fun completionDistance(typed: String, word: String): Float =
+        if (typed.length >= 3 && word.length > typed.length && word.startsWith(typed)) 0f else editDistance(typed, word)
+
+    /** Words in a no-changes two-word reading must be at least this common (0..255) */
+    var CLEAN_PAIR_FREQUENCY = 50
+
+    private fun ranked(engine: Engine, typedPart: String, suggestions: List<String>, completion: Boolean = false): List<Pair<String, Float>> {
         if (typedPart.length == 1) return listOf((if (typedPart == "i") "I" else typedPart) to 0f)
         val pool = LinkedHashSet<String>()
         suggestions.asSequence()
@@ -145,7 +162,7 @@ object FuzzySplit {
         // A pair pays it for both words, so two common short words don't beat one longer word.
         // The engine's own order (it knows which keys are next to each other) adds a little.
         return pool.mapIndexed { rank, w ->
-            val edits = editDistance(typedPart, w.lowercase())
+            val edits = if (completion) completionDistance(typedPart, w.lowercase()) else editDistance(typedPart, w.lowercase())
             // Fixing a 2-letter piece changes half of it: weak evidence ("spacebar" is "space
             // bar", not "space at" with "ar" fixed)
             val short = if (typedPart.length <= 2 && edits >= 1f) SHORT_FIX_COST else 0f
