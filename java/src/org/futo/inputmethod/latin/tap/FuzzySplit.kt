@@ -145,10 +145,17 @@ object FuzzySplit {
         // A pair pays it for both words, so two common short words don't beat one longer word.
         // The engine's own order (it knows which keys are next to each other) adds a little.
         return pool.mapIndexed { rank, w ->
-            w to (editDistance(typedPart, w.lowercase()) + (255 - max(0, engine.frequency(w)).coerceAtMost(255)) / FREQ_SCALE +
+            val edits = editDistance(typedPart, w.lowercase())
+            // Fixing a 2-letter piece changes half of it: weak evidence ("spacebar" is "space
+            // bar", not "space at" with "ar" fixed)
+            val short = if (typedPart.length <= 2 && edits >= 1f) SHORT_FIX_COST else 0f
+            w to (edits + short + (255 - max(0, engine.frequency(w)).coerceAtMost(255)) / FREQ_SCALE +
                     rank * RANK_COST)
         }.sortedBy { it.second }
     }
+
+    /** Extra cost for correcting a piece of 1-2 typed letters */
+    var SHORT_FIX_COST = 1f
 
     /** Adding or leaving out an apostrophe ("im" for "I'm") is a very common, cheap slip */
     const val APOSTROPHE_COST = 0.2f

@@ -164,3 +164,52 @@ class MissingSpaceSplitTest {
         assertEquals("i will", MissedSpaceSplit.bestSplit("ibwill", setOf('b', 'v', 'n', 'c'), isWord))
     }
 }
+
+class WordMergeTest {
+    private val freq = mapOf("eve" to 104, "evening" to 130, "split" to 150, "another" to 180, "a" to 250,
+        "nother" to -1, "my" to 220, "self" to 120, "myself" to 170, "some" to 200, "thing" to 160, "something" to 200,
+        "go" to 200, "lol" to 90, "in" to 210, "spli" to -1)
+    private val isWord = { w: String -> (freq[w.lowercase()] ?: -1) >= 0 }
+    private val frequency = { w: String -> freq[w.lowercase()] ?: -1 }
+    private val letters = setOf('c', 'v', 'b', 'n')
+    private fun find(before: String, typed: String) =
+        WordMerge.find(before, typed, letters, isWord, frequency, isWord(typed))
+
+    @Test fun spaceInsteadOfALetterAboveIt() {
+        val c = find("good eve ", "ing")!!
+        assertEquals("evening", c.merged); assertEquals("eve ", c.removeBefore); assertTrue(c.autocorrect)
+        // the text may or may not already include the piece being typed
+        assertEquals("evening", find("good eve ing", "ing")!!.merged)
+    }
+
+    @Test fun anExtraSpace() {
+        val c = find("there is a ", "nother")!!
+        assertEquals("another", c.merged); assertTrue(c.autocorrect)
+        assertEquals("split", find("spli ", "t")!!.merged)
+        assertFalse(find("spli ", "t")!!.autocorrect) // one letter: only offered
+    }
+
+    @Test fun twoRealWordsStayApart() {
+        assertNull(find("my ", "self"))
+        assertNull(find("some ", "thing"))
+        assertNull(find("go ", "lol"))
+        // A 2-letter piece is only offered ("to re" isn't "tore")
+        assertFalse(WordMerge.find("to ", "re", letters, { it in setOf("to", "tore") }, { 100 }, false)!!.autocorrect)
+    }
+
+    @Test fun onlyAfterExactlyOneSpaceAndAWord() {
+        assertNull(find("eve  ", "ing"))
+        assertNull(find("eve.", "ing"))
+        assertNull(find("#eve ", "ing"))
+        assertNull(find("", "ing"))
+    }
+
+    @Test fun appliesOnlyToTheSameText() {
+        val c = find("good eve ", "ing")!!
+        assertTrue(WordMerge.applies(c, "evening", "ing", "good eve ing"))
+        assertTrue(WordMerge.applies(c, "evening", "ing", "eve ing"))
+        assertFalse(WordMerge.applies(c, "in", "ing", "good eve ing"))
+        assertFalse(WordMerge.applies(c, "evening", "ing", "good steve ing"))
+        assertFalse(WordMerge.applies(c, "evening", "ingg", "good eve ingg"))
+    }
+}

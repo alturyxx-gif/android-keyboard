@@ -431,6 +431,7 @@ public class LanguageModelFacilitator(
             addInstantSuggestions(suggestionResults, typedWord, sentenceSoFar, protectTyped)
         }
         if(!protectTyped) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar, values)
+        addWordMerge(suggestionResults, typedWord, values, protectTyped, suggestedWordsDictList)
         // Tapping a word you typed earlier that autocorrect changed: offer what you typed first
         // (a word picked up again is never autocorrected, so this only shows it)
         if(inputLogic.mWordComposer.isResumed && typedWord.isNotEmpty()) {
@@ -445,7 +446,8 @@ public class LanguageModelFacilitator(
             wordComposer,
             values.inputStyle,
             settingsValues.mAutoCorrectionEnabledPerUserSettings && !protectTyped
-                    && org.futo.inputmethod.latin.tap.InputRules.allowsAutocorrect(org.futo.inputmethod.latin.tap.TapRecording.currentField()),
+                    && org.futo.inputmethod.latin.tap.InputRules.allowsAutocorrect(org.futo.inputmethod.latin.tap.TapRecording.currentField())
+                    && topIsKnownWord(suggestionResults, suggestedWordsDictList),
             -1,
             locale,
             suggestionResults,
@@ -470,6 +472,24 @@ public class LanguageModelFacilitator(
 
 
         return suggestedWords
+    }
+
+    /**
+     * Autocorrect only changes a word into a known word: from the dictionary, one you've typed,
+     * Roman Urdu you use, or our two-word fixes. The typing model alone can make up words
+     * ("deepd8ve" became "deprivive"); those stay suggestions.
+     */
+    private fun topIsKnownWord(results: SuggestionResults, dictWords: List<SuggestedWordInfo>): Boolean {
+        val top = results.firstOrNull() ?: return true
+        val w = top.mWord
+        if (w.contains(' ') || top.isKindOf(SuggestedWordInfo.KIND_WHITELIST)) return true
+        if (!top.mOriginatesFromTransformerLM) return true
+        if (dictWords.any { it.mWord.equals(w, ignoreCase = true) }) return true
+        if (dictionaryFacilitator.isValidSpellingWord(w) || dictionaryFacilitator.isValidSpellingWord(w.lowercase())) return true
+        val memory = PersonalisationStore.memory
+        if (maxOf(memory.count(w), memory.count(w.lowercase())) >= 1) return true
+        if (PersonalisationStore.urduVocab.knows(w)) return true
+        return false
     }
 
     /**
@@ -548,6 +568,45 @@ public class LanguageModelFacilitator(
             }
         } catch(e: Exception) {
             Log.w(TAG, "Missed-space check failed", e)
+        }
+    }
+
+    /**
+     * "eve ing" -> "evening": the space bar hit instead of a letter above it (see [WordMerge]).
+     * The joined word replaces both pieces when chosen or autocorrected; InputLogic applies it.
+     */
+    private fun addWordMerge(results: SuggestionResults, typedWord: String, values: PredictionInputValues,
+                             protectTyped: Boolean, dictWords: List<SuggestedWordInfo>) {
+        org.futo.inputmethod.latin.tap.WordMerge.pending = null
+        if(typedWord.isEmpty() || protectTyped) return
+        try {
+            if(inputLogic.mWordComposer.isAttachedToNonWord || inputLogic.mWordComposer.isResumed) return
+            if(!org.futo.inputmethod.latin.tap.InputRules.allowsSplits(org.futo.inputmethod.latin.tap.TapRecording.currentField())) return
+            val text = values.ngramContext.fullContext
+            if(text.isEmpty()) return
+            val lastLine = text.substring(text.lastIndexOf('\n') + 1)
+            if(RomanUrdu.isMostlyRomanUrdu(lastLine) || PersonalisationStore.urduVocab.knows(typedWord)) return
+            val memory = PersonalisationStore.memory
+            val typedIsWord = dictionaryFacilitator.isValidSpellingWord(typedWord)
+                    || dictionaryFacilitator.isValidSpellingWord(typedWord.lowercase())
+                    // "ive" is "I've": a word, not the end of "restive"
+                    || dictWords.any { it.mWord.replace("'", "").equals(typedWord, ignoreCase = true) }
+                    || maxOf(memory.count(typedWord), memory.count(typedWord.lowercase())) >= 2
+            val letters = org.futo.inputmethod.latin.tap.MissedSpaceSplit.splitLetters(keyboardSwitcher.keyboard)
+            val c = org.futo.inputmethod.latin.tap.WordMerge.find(lastLine, typedWord, letters,
+                { dictionaryFacilitator.isValidSpellingWord(it) }, { dictionaryFacilitator.getFrequency(it) },
+                typedIsWord) ?: return
+            val top = results.maxOfOrNull { it.mScore } ?: 0
+            if(c.autocorrect) {
+                results.add(SuggestedWordInfo(c.merged, "", maxOf(top, 0) + 2,
+                    SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,
+                    null, 0, 0))
+            } else {
+                results.add(SuggestedWordInfo(c.merged, "", top - 1, SuggestedWordInfo.KIND_CORRECTION, null, 0, 0))
+            }
+            org.futo.inputmethod.latin.tap.WordMerge.pending = c
+        } catch(e: Exception) {
+            Log.w(TAG, "Word merge check failed", e)
         }
     }
 

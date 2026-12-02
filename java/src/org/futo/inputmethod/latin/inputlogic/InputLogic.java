@@ -2867,14 +2867,27 @@ public final class InputLogic {
         // When we are composing word, get n-gram context from the 2nd previous word because the
         // 1st previous word is the word to be committed. Otherwise get n-gram context from the 1st
         // previous word.
+        // "eve ing" -> "evening": the joined word replaces the word before the space too
+        final org.futo.inputmethod.latin.tap.WordMerge.Candidate merge =
+                org.futo.inputmethod.latin.tap.WordMerge.INSTANCE.getPending();
+        final String mergeTyped = mWordComposer.getTypedWord();
+        final boolean merging = mWordComposer.isComposingWord() && merge != null
+                && org.futo.inputmethod.latin.tap.WordMerge.INSTANCE.applies(merge, chosenWord, mergeTyped,
+                        mConnection.getTextBeforeCursor(merge.getRemoveBefore().length() + mergeTyped.length() + 1, 0));
+        org.futo.inputmethod.latin.tap.WordMerge.INSTANCE.setPending(null);
+        // When joining, the word before the space is part of this word, not its context
         final NgramContext ngramContext = mConnection.getNgramContextFromNthPreviousWord(
-                settingsValues.mSpacingAndPunctuations, mWordComposer.isComposingWord() ? 2 : 1);
+                settingsValues.mSpacingAndPunctuations, mWordComposer.isComposingWord() ? (merging ? 3 : 2) : 1);
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = System.currentTimeMillis() - startTimeMillis;
             Log.d(TAG, "commitChosenWord() : " + runTimeMillis + " ms to run "
                     + "Connection.getNgramContextFromNthPreviousWord()");
             Log.d(TAG, "commitChosenWord() : NgramContext = " + ngramContext);
             startTimeMillis = System.currentTimeMillis();
+        }
+        if (merging) {
+            mConnection.finishComposingText();
+            mConnection.deleteTextBeforeCursor(merge.getRemoveBefore().length() + mergeTyped.length());
         }
         mConnection.commitText(chosenWordWithSuggestions, 1);
         if (DebugFlags.DEBUG_ENABLED) {
@@ -2905,6 +2918,15 @@ public final class InputLogic {
         final int[] tapY = java.util.Arrays.copyOf(tapPtrs.getYCoordinates(), tapN);
         mLastComposedWord = mWordComposer.commitWord(commitType,
                 chosenWordWithSuggestions, separatorString, ngramContext);
+        if (merging) {
+            // Backspace right after puts back both pieces as they were typed
+            final LastComposedWord lcw = mLastComposedWord;
+            mLastComposedWord = new LastComposedWord(lcw.mEvents, lcw.mInputPointers,
+                    merge.getRemoveBefore() + lcw.mTypedWord, lcw.mCommittedWord, lcw.mSeparatorString,
+                    lcw.mNgramContext, lcw.mCapitalizedMode);
+            if (commitType != LastComposedWord.COMMIT_TYPE_DECIDED_WORD
+                    && commitType != LastComposedWord.COMMIT_TYPE_MANUAL_PICK) mLastComposedWord.deactivate();
+        }
         org.futo.inputmethod.latin.tap.TapRecording.onCommit(mImeHelper.getContext(), tapTyped,
                 chosenWord.toString(), commitType == LastComposedWord.COMMIT_TYPE_MANUAL_PICK, tapBatch,
                 tapX, tapY, ngramContext.extractPrevWordsContext(), isPrivateField(settingsValues),

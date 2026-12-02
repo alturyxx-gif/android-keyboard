@@ -192,4 +192,12 @@ class FuzzySplitHostTest {
         assertTrue(im.toString(), im.text == "I'm going to" || im.alternative == "I'm going to")
         assertNull(fix("government"))
     }
+
+    @Test fun aCompoundIsReadAsTwoWordsNotAFixedShortPiece() {
+        val host = HostDictionary.open()
+        assumeTrue(host != null); host!!
+        // Was "space at" ("ar" fixed to "at") on the phone
+        val r = FuzzySplit.find("spacebar", letters, engine(host, "spacebar"), null)
+        assertEquals("space bar", r?.text)
+    }
 }
