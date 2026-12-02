@@ -504,6 +504,10 @@ public class LanguageModelFacilitator(
             if(maxOf(PersonalisationStore.memory.count(typedWord), PersonalisationStore.memory.count(typedWord.lowercase())) >= 2) return
             // "indian" is a word: the dictionary has it as "Indian"
             if(dictionaryFacilitator.isValidSpellingWord(typedWord.replaceFirstChar { it.uppercaseChar() })) return
+            // Already a suggestion as typed ("about", "anything"): it's a word, not two. The phone's
+            // word check alone missed these ("about" was offered as "a out" every time)
+            if(results.any { it.mWord.equals(typedWord, ignoreCase = true) }) return
+            if(dictionaryFacilitator.isValidSpellingWord(typedWord.lowercase())) return
             val keyboard = keyboardSwitcher.keyboard
             val letters = org.futo.inputmethod.latin.tap.MissedSpaceSplit.splitLetters(keyboard)
             val top = results.maxOfOrNull { it.mScore } ?: 0

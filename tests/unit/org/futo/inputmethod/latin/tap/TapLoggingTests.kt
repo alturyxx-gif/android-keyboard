@@ -336,6 +336,11 @@ class SettingsSnapshotTest {
         assertFalse(SettingsSnapshot.changed(base, base + ("keyboardSize" to "?")))
         assertTrue(SettingsSnapshot.changed(base, base + ("keyBoostingBlocked" to "a screen reader (explore by touch) is on")))
         assertTrue(SettingsSnapshot.changed(base, base + ("strength" to "1.10")))
+        // Blocked for one word or one app's field: not a settings change (482 snapshots in 2 days)
+        assertFalse(SettingsSnapshot.changed(base, base + ("keyBoostingBlocked" to "a word with numbers (no key boosting)")))
+        assertFalse(SettingsSnapshot.changed(base, base + ("keyBoostingBlocked" to "a command, tag or number (no key boosting)")))
+        assertFalse(SettingsSnapshot.changed(base, base + ("keyBoostingBlocked" to "this app's text field asks for no autocorrect")))
+        assertFalse(SettingsSnapshot.changed(base + ("keyBoostingBlocked" to "not in a word"), base))
     }
 }
 

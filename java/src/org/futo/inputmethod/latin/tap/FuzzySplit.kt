@@ -57,6 +57,7 @@ object FuzzySplit {
     fun find(typed: String, letters: Set<Char>, engine: Engine, previousWord: String?): Result? {
         if (typed.length < 5 || !typed.all { it.isLetter() || it == '\'' }) return null
         if (engine.isWord(typed) || engine.isWord(typed.lowercase())) return null
+        if (MissedSpaceSplit.isStretched(typed)) return null
         val lower = typed.lowercase()
 
         // All ways to read the text as 2..MAX_WORDS words, keeping the two cheapest distinct ones

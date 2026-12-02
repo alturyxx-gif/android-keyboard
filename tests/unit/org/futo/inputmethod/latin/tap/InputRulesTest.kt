@@ -3,6 +3,7 @@ package org.futo.inputmethod.latin.tap
 import org.futo.inputmethod.latin.common.Constants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -146,5 +147,20 @@ class MissingSpaceSplitTest {
     @Test fun findsALeftOutSpace() {
         val r = FuzzySplit.find("alsoimma", setOf('b', 'v', 'n', 'c'), engine("alsoimma"), null)!!
         assertEquals("also imma", r.text)
+    }
+
+    @Test fun stretchedWordsAreNotSplit() {
+        assertTrue(MissedSpaceSplit.isStretched("youuuuuu"))
+        assertTrue(MissedSpaceSplit.isStretched("aaaand"))
+        assertFalse(MissedSpaceSplit.isStretched("allow"))
+        assertNull(FuzzySplit.find("ohhhhnwill", setOf('b', 'v', 'n', 'c'), engine("ohhhhnwill"), null))
+    }
+
+    @Test fun aLoneLetterOnlyStartsAPair() {
+        val words = setOf("go", "a", "lot", "i", "will")
+        val isWord = { w: String -> w.lowercase() in words }
+        assertNull(MissedSpaceSplit.bestSplit("gona", setOf('b', 'v', 'n', 'c'), isWord))
+        assertEquals("a lot", MissedSpaceSplit.bestSplit("ablot", setOf('b', 'v', 'n', 'c'), isWord))
+        assertEquals("i will", MissedSpaceSplit.bestSplit("ibwill", setOf('b', 'v', 'n', 'c'), isWord))
     }
 }

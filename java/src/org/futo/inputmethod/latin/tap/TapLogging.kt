@@ -210,10 +210,19 @@ object SettingsSnapshot {
     /** Recorded, but changing on their own doesn't make a new snapshot (they change all the time) */
     val IGNORED = setOf("touchModelTaps", "predictorModel")
 
+    /**
+     * Key boosting blocked for one word or one text field (numbers, "$wa", an app's no-autocorrect
+     * field) isn't a settings change: counted as "none". A screen reader or the setting itself is.
+     */
+    private fun normalized(key: String, value: String?): String? =
+        if (key == "keyBoostingBlocked" && value != null &&
+            (value.contains("(no key boosting)") || value == "not in a word" || value.contains("text field asks"))) "none"
+        else value
+
     /** True when a setting that matters changed ("?" = not known yet, never a change) */
     fun changed(last: Map<String, String>?, now: Map<String, String>): Boolean {
         if (last == null) return true
-        return now.any { (k, v) -> k !in IGNORED && v != "?" && last[k] != v }
+        return now.any { (k, v) -> k !in IGNORED && v != "?" && normalized(k, last[k]) != normalized(k, v) }
     }
 }
 

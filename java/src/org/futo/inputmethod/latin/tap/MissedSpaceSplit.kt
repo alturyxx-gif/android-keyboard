@@ -31,17 +31,30 @@ object MissedSpaceSplit {
     fun bestSplit(typed: String, letters: Set<Char>, isWord: (String) -> Boolean): String? {
         if (typed.length < 4 || !typed.all { it.isLetter() || it == '\'' }) return null
         if (isWord(typed) || isWord(typed.lowercase())) return null
+        if (isStretched(typed)) return null
         var best: String? = null
         var bestScore = -1
         for (i in 1 until typed.length - 1) {
             if (typed[i].lowercaseChar() !in letters) continue
             val left = typed.substring(0, i)
             val right = typed.substring(i + 1)
+            // "gona" isn't "go a": a lone letter only starts a pair ("a lot", "i will")
+            if (right.length < 2) continue
             if (!okPart(left, isWord) || !okPart(right, isWord)) continue
             val score = minOf(left.length, right.length)
             if (score > bestScore) { bestScore = score; best = "$left $right" }
         }
         return best
+    }
+
+    /** A letter held for effect ("youuuuu", "ohhhh", "aaaand"): not two words */
+    fun isStretched(typed: String): Boolean {
+        var run = 1
+        for (i in 1 until typed.length) {
+            run = if (typed[i].lowercaseChar() == typed[i - 1].lowercaseChar()) run + 1 else 1
+            if (run >= 3) return true
+        }
+        return false
     }
 
     private fun okPart(w: String, isWord: (String) -> Boolean): Boolean {
