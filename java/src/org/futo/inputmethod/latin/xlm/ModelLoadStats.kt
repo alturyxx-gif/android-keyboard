@@ -42,6 +42,23 @@ object ModelLoadStats {
         version++
     }
 
+    // Two-word correction ("helobthre" -> "hello there"): time per key press it ran
+    private val splitTimes = java.util.ArrayDeque<Double>()
+    @Volatile private var splitLast: String = ""
+
+    fun splitCheck(ms: Double, searches: Int) {
+        if (!enabled) return
+        synchronized(splitTimes) {
+            splitTimes.addLast(ms)
+            while (splitTimes.size > 50) splitTimes.removeFirst()
+            val worst = splitTimes.maxOrNull() ?: ms
+            splitLast = "two-word check: %.1f ms (%d searches), worst of last %d: %.1f ms".format(ms, searches, splitTimes.size, worst)
+        }
+        version++
+    }
+
+    fun splitSummary(): String = splitLast.ifEmpty { "two-word check: not run yet" }
+
     /** Most recent load per model, e.g. "typing model 820 ms (keyboard opened, 2 min ago)". */
     fun summary(): String {
         val now = SystemClock.elapsedRealtime()

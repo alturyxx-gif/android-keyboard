@@ -359,3 +359,56 @@ class CaseRulesTest {
         for (w in listOf("all", "too", "coffee", "bookkeeper", "hello")) assertFalse(w, MissedSpaceSplit.isStretched(w))
     }
 }
+
+class PerformanceFixesTest {
+    @Test fun indexedCompletionsMatchTheFullScan() {
+        val r = kotlin.random.Random(3)
+        val m = org.futo.inputmethod.latin.xlm.personal.RecentPhraseMemory()
+        val counts = HashMap<String, Int>()
+        val syll = listOf("ka", "ro", "ti", "ne", "sa", "mo", "lu", "pe", "Da", "BRO")
+        repeat(20000) {
+            val w = (1..r.nextInt(1, 4)).joinToString("") { syll[r.nextInt(syll.size)] }
+            m.learn(null, w)
+            val key = if (CaseRules.isAllCaps(w)) w.lowercase() else w
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        for (p in listOf("k", "ka", "ro", "d", "Da", "bro", "x", "kaka")) {
+            val expected = counts.entries.filter { it.value >= 2 && it.key.length > p.length && it.key.startsWith(p, ignoreCase = true) }
+                .map { it.key to it.value }.sortedByDescending { it.second }
+            val got = m.completions(p, 1000)
+            assertEquals(p, expected.toSet(), got.toSet())
+            assertEquals(p, expected.map { it.second }, got.map { it.second })
+        }
+    }
+
+    @Test fun readingWhileLearningIsSafe() {
+        val m = org.futo.inputmethod.latin.xlm.personal.RecentPhraseMemory()
+        val errors = java.util.concurrent.atomic.AtomicInteger()
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val readers = (1..3).map {
+            Thread {
+                while (!stop.get()) try { m.completions("wo"); m.nextWords("the"); m.count("word") } catch (e: Exception) { errors.incrementAndGet() }
+            }.apply { start() }
+        }
+        repeat(50000) { i -> m.learn("the", "word$i") }
+        stop.set(true); readers.forEach { it.join() }
+        assertEquals(0, errors.get())
+    }
+
+    @Test fun theKeyboardsOwnSearchIsReusedAndSearchesAreCapped() {
+        var wholeWordSearches = 0; var searches = 0
+        val typed = "helobthrebokaybwhatbtiem"
+        val e = object : FuzzySplit.Engine {
+            override fun suggest(start: Int, end: Int, previousWord: String?): List<String> {
+                searches++; if (start == 0 && end == typed.length) wholeWordSearches++
+                return listOf("hello", "there", "okay", "what", "time")
+            }
+            override fun isWord(word: String) = word in setOf("hello", "there", "okay", "what", "time")
+            override fun frequency(word: String) = 150
+        }
+        FuzzySplit.find(typed, setOf('b', 'v', 'n', 'c'), e, null, singleSuggestions = listOf("helot"))
+        assertEquals(0, wholeWordSearches)
+        assertTrue("searches=$searches", searches <= FuzzySplit.MAX_SEARCHES)
+        assertEquals(searches, FuzzySplit.lastSearches)
+    }
+}

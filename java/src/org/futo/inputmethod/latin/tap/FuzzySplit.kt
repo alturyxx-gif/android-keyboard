@@ -54,7 +54,26 @@ object FuzzySplit {
 
     private class Seg(val words: List<String>, val cost: Float, val edits: Float)
 
-    fun find(typed: String, letters: Set<Char>, engine: Engine, previousWord: String?): Result? {
+    /** Dictionary searches allowed per key press (each takes a few ms); the cheapest readings come first */
+    var MAX_SEARCHES = 24
+
+    /** Searches made by the last [find] (for the timings overlay and tests) */
+    @Volatile var lastSearches = 0
+        private set
+
+    /** Per-call search state: results by piece, and how many searches were made */
+    private class Searches(val engine: Engine, val lower: String) {
+        val cache = HashMap<String, List<Pair<String, Float>>>()
+        var count = 0
+    }
+
+    /**
+     * [singleSuggestions]: the keyboard's own suggestions for the whole word, if it already
+     * searched (saves repeating that search).
+     */
+    fun find(typed: String, letters: Set<Char>, engine: Engine, previousWord: String?,
+             singleSuggestions: List<String>? = null): Result? {
+        lastSearches = 0
         if (typed.length < 5 || !typed.all { it.isLetter() || it == '\'' }) return null
         if (engine.isWord(typed) || engine.isWord(typed.lowercase())) return null
         if (MissedSpaceSplit.isStretched(typed)) return null
@@ -64,14 +83,18 @@ object FuzzySplit {
         val found = ArrayList<Seg>()
         // While you're still in the middle of a real word, don't look for left-out spaces (it would
         // run on almost every key press); it's checked once the letters stop matching any word
-        val omissionAllowed = ALLOW_MISSING_SPACE && !engine.couldContinue()
-        segment(lower, 0, previousWord, MAX_WORDS - 1, letters, engine, HashMap(), found, emptyList(), 0f, 0f, !omissionAllowed)
+        val stillTyping = engine.couldContinue()
+        val omissionAllowed = ALLOW_MISSING_SPACE && !stillTyping
+        val searches = Searches(engine, lower)
+        segment(lower, 0, previousWord, MAX_WORDS - 1, letters, searches, found, emptyList(), 0f, 0f, !omissionAllowed)
+        lastSearches = searches.count
         val ranked = found.filter { it.words.size >= 2 }.sortedBy { it.cost }.distinctBy { it.words.joinToString(" ") }
         val best = ranked.firstOrNull() ?: return null
         // Too far from what was typed to be a believable fix
         if (best.edits > maxEdits(typed.length) + (best.words.size - 2)) return null
         // Letters you haven't typed yet ("autocorr" -> "autocorrect") aren't mistakes
-        val singleBest = ranked(engine, lower, engine.suggest(0, typed.length, previousWord), completion = true).firstOrNull()
+        val singleList = singleSuggestions ?: engine.suggest(0, typed.length, previousWord).also { lastSearches = searches.count + 1 }
+        val singleBest = ranked(engine, lower, singleList, completion = true).firstOrNull()
         val single = singleBest?.second ?: Float.MAX_VALUE
         if (best.cost > single + OFFER_SLACK) return null
         val second = ranked.getOrNull(1)
@@ -84,7 +107,6 @@ object FuzzySplit {
         val singleEdits = singleBest?.let { completionDistance(lower, it.first.lowercase()) } ?: Float.MAX_VALUE
         val beatsSingle = best.cost + AUTO_MARGIN <= single || (clean && singleEdits >= 2f)
         // Still the start of a real word ("autocorr"): offered, never applied, and never ahead of it
-        val stillTyping = engine.couldContinue()
         return Result(matchCase(typed, best.words.joinToString(" ")), beatsSingle && !close && !stillTyping,
             best.cost, single, alt)
     }
@@ -94,11 +116,21 @@ object FuzzySplit {
      * (up to [splitsLeft] more times). Each word's candidates come from the engine, with the
      * previous corrected word as context.
      */
-    private fun segment(lower: String, start: Int, prev: String?, splitsLeft: Int, letters: Set<Char>, engine: Engine,
-                        cache: HashMap<String, List<Pair<String, Float>>>, out: MutableList<Seg>,
-                        words: List<String>, cost: Float, edits: Float, omissionUsed: Boolean = false) {
-        fun options(s: Int, e: Int, p: String?, n: Int): List<Pair<String, Float>> =
-            cache.getOrPut("$s:$e:$p") { ranked(engine, lower.substring(s, e), engine.suggest(s, e, p)) }.take(n)
+    private fun segment(lower: String, start: Int, prev: String?, splitsLeft: Int, letters: Set<Char>, st: Searches,
+                        out: MutableList<Seg>, words: List<String>, cost: Float, edits: Float, omissionUsed: Boolean = false) {
+        val engine = st.engine
+        // Each piece of the text is searched once, with the best reading before it as context
+        // (the readings are tried best first); searching it again for every other reading before
+        // it made 6 searches per key press on average, up to 34. Past the budget, nothing new.
+        fun options(s: Int, e: Int, p: String?, n: Int): List<Pair<String, Float>> {
+            val key = "$s:$e"
+            st.cache[key]?.let { return it.take(n) }
+            if (st.count >= MAX_SEARCHES) return emptyList()
+            st.count++
+            val r = ranked(engine, lower.substring(s, e), engine.suggest(s, e, p))
+            st.cache[key] = r
+            return r.take(n)
+        }
         // The rest as one last word (only when it's not the whole text: that's the single-word case)
         if (start > 0 && lower.length - start >= 2) {
             options(start, lower.length, prev, 1).firstOrNull()?.let { (w, c) ->
@@ -112,7 +144,7 @@ object FuzzySplit {
             if (piece.length < 2 && piece != "a" && piece != "i") continue
             // A few corrections for this word (more for the first, where there's least context)
             for ((w, c) in options(start, i, prev, if (start == 0) 3 else 2)) {
-                segment(lower, i + 1, w, splitsLeft - 1, letters, engine, cache, out,
+                segment(lower, i + 1, w, splitsLeft - 1, letters, st, out,
                     words + w, cost + c + SPACE_COST, edits + editDistance(piece, w.lowercase()) + 1, omissionUsed)
             }
         }
@@ -127,7 +159,7 @@ object FuzzySplit {
             val pieceIsWord = engine.isWord(piece) || (piece == "i")
             if (!pieceIsWord && !engine.isWord(lower.substring(i))) continue
             for ((w, c) in options(start, i, prev, if (pieceIsWord) 1 else 2)) {
-                segment(lower, i, w, splitsLeft - 1, letters, engine, cache, out,
+                segment(lower, i, w, splitsLeft - 1, letters, st, out,
                     words + w, cost + c + MISSING_SPACE_COST, edits + editDistance(piece, w.lowercase()) + 1, true)
             }
         }

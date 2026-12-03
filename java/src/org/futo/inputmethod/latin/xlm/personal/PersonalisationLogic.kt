@@ -300,24 +300,32 @@ object GeneralEnglishCheck {
  * training.
  */
 class RecentPhraseMemory(private val maxPairs: Int = 5000) {
+    // Every method is synchronized: words are learned on the keyboard's main thread while the
+    // suggestion and key-predictor threads read them (the pair map even changes order on reads)
     private val unigrams = HashMap<String, Int>()
     private val pairs = LinkedHashMap<String, HashMap<String, Int>>(16, 0.75f, true)
+    /** Counts by lowercase word: "DONT", "Dont" and "dont" are one word */
+    private val lowerCounts = HashMap<String, Int>()
+    /** Words by lowercase spelling, sorted, so completions only look at words with the prefix */
+    private val byLower = java.util.TreeMap<String, MutableSet<String>>()
 
+    @Synchronized
     fun clear() {
         unigrams.clear()
         lowerCounts.clear()
+        byLower.clear()
         pairs.clear()
     }
 
-    /** Counts by lowercase word: "DONT", "Dont" and "dont" are one word */
-    private val lowerCounts = HashMap<String, Int>()
-
+    @Synchronized
     fun learn(previousWord: String?, word: String) {
         // Typed in capitals: remembered in normal case (shown in the case you're typing)
         val w = word.trim().let { if (org.futo.inputmethod.latin.tap.CaseRules.isAllCaps(it)) it.lowercase() else it }
         if (w.isEmpty() || w.any { it.isWhitespace() }) return
         unigrams[w] = (unigrams[w] ?: 0) + 1
-        lowerCounts[w.lowercase()] = (lowerCounts[w.lowercase()] ?: 0) + 1
+        val l = w.lowercase()
+        lowerCounts[l] = (lowerCounts[l] ?: 0) + 1
+        byLower.getOrPut(l) { HashSet(2) }.add(w)
         val p = previousWord?.trim()?.lowercase()
         if (!p.isNullOrEmpty()) {
             val m = pairs.getOrPut(p) { HashMap() }
@@ -329,17 +337,20 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
         }
     }
 
+    @Synchronized
     fun forget(word: String) {
         val w = word.trim()
         unigrams.remove(w)?.let { n ->
             val l = w.lowercase()
             val left = (lowerCounts[l] ?: 0) - n
             if (left > 0) lowerCounts[l] = left else lowerCounts.remove(l)
+            byLower[l]?.let { set -> set.remove(w); if (set.isEmpty()) byLower.remove(l) }
         }
         pairs.values.forEach { it.remove(w) }
     }
 
     /** Words most often typed after [previousWord], best first. */
+    @Synchronized
     fun nextWords(previousWord: String, limit: Int = 3, minCount: Int = 2): List<Pair<String, Int>> =
         pairs[previousWord.trim().lowercase()]
             ?.filter { it.value >= minCount }
@@ -348,17 +359,27 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
             ?: emptyList()
 
     /** Previously typed words that complete [prefix], best first. */
+    @Synchronized
     fun completions(prefix: String, limit: Int = 3, minCount: Int = 2): List<Pair<String, Int>> {
         if (prefix.isEmpty()) return emptyList()
-        return unigrams.entries
-            .filter { it.value >= minCount && it.key.length > prefix.length && it.key.startsWith(prefix, ignoreCase = true) }
-            .sortedByDescending { it.value }
-            .take(limit).map { it.key to it.value }
+        val p = prefix.lowercase()
+        // Only the words starting with the prefix (was: every word you've typed, on each key press)
+        val out = ArrayList<Pair<String, Int>>()
+        for ((l, originals) in byLower.subMap(p, true, p + '\uffff', false)) {
+            if (l.length <= p.length) continue
+            for (w in originals) {
+                val c = unigrams[w] ?: continue
+                if (c >= minCount) out.add(w to c)
+            }
+        }
+        return out.sortedByDescending { it.second }.take(limit)
     }
 
     /** How often you've kept [word], in any case */
+    @Synchronized
     fun count(word: String): Int = lowerCounts[word.trim().lowercase()] ?: 0
 
+    @Synchronized
     fun learnFromHistory(entries: List<HistoryLogForTraining>) {
         for (e in entries) {
             val prev = e.ngramContext.trim().split(' ').lastOrNull { it.isNotBlank() }

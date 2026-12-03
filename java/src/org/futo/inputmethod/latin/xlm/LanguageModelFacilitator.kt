@@ -441,7 +441,7 @@ public class LanguageModelFacilitator(
         }
         val exactFixAdded = !protectTyped && (addApostropheFix(suggestionResults, typedWord, sentenceSoFar, suggestedWordsDictList)
                 || addNumberRowFix(suggestionResults, typedWord))
-        if(!protectTyped && !exactFixAdded) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar, values)
+        if(!protectTyped && !exactFixAdded) addMissedSpaceSplit(suggestionResults, typedWord, sentenceSoFar, values, suggestedWordsDictList)
         addWordMerge(suggestionResults, typedWord, values, protectTyped, suggestedWordsDictList)
         // Tapping a word you typed earlier that autocorrect changed: offer what you typed first
         // (a word picked up again is never autocorrected, so this only shows it)
@@ -607,7 +607,7 @@ public class LanguageModelFacilitator(
      * the autocorrection (still only applied if autocorrect is on; undo with backspace as usual).
      */
     private fun addMissedSpaceSplit(results: SuggestionResults, typedWord: String, sentenceSoFar: String,
-                                    values: PredictionInputValues) {
+                                    values: PredictionInputValues, dictWords: List<SuggestedWordInfo>) {
         if(typedWord.length < 4) return
         try {
             // Not for commands/tags ("$wa") or in search, URL and email-address fields
@@ -650,7 +650,15 @@ public class LanguageModelFacilitator(
             // Mistakes in both words too ("helobthre"): correct each half with the dictionary
             val engine = SplitEngine(typedWord, values.composedData, keyboard)
             val prev = sentenceSoFar.trim().split(' ').lastOrNull { it.isNotBlank() }
-            val fuzzy = org.futo.inputmethod.latin.tap.FuzzySplit.find(typedWord, letters, engine, prev) ?: return
+            // The keyboard already searched the whole word for the suggestion bar: reuse it
+            val single = dictWords.sortedByDescending { it.mScore }.map { it.mWord }.takeIf { it.isNotEmpty() }
+            val t0 = System.nanoTime()
+            val fuzzy = try {
+                org.futo.inputmethod.latin.tap.FuzzySplit.find(typedWord, letters, engine, prev, single)
+            } finally {
+                org.futo.inputmethod.latin.xlm.ModelLoadStats.splitCheck((System.nanoTime() - t0) / 1_000_000.0,
+                    org.futo.inputmethod.latin.tap.FuzzySplit.lastSearches)
+            } ?: return
             if (fuzzy.autocorrect) {
                 results.add(SuggestedWordInfo(fuzzy.text, "", maxOf(top, 0) + 1,
                     SuggestedWordInfo.KIND_WHITELIST or SuggestedWordInfo.KIND_FLAG_APPROPRIATE_FOR_AUTO_CORRECTION,

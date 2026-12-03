@@ -95,7 +95,7 @@ object TapOverlay {
     private var drawnTimings: List<String> = emptyList()
 
     private fun timingLines(): List<String> =
-        listOf(UiStallMonitor.summary()) + ModelLoadStats.summary().split(" · ")
+        listOf(UiStallMonitor.summary(), ModelLoadStats.splitSummary()) + ModelLoadStats.summary().split(" · ")
 
     /** Model load timings and UI stalls, at the bottom of the keyboard (when turned on). */
     private fun drawTimings(canvas: Canvas, offX: Int, offY: Int) {
