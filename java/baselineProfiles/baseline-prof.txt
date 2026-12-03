@@ -1,0 +1,45 @@
+# Baseline profile: code Android should compile ahead of time instead of interpreting
+# first (what runs while typing: touch handling, key detection, suggestions, the keyboard's UI).
+# Rules use the human-readable profile format (H = hot, S = startup, P = post-startup; ** = any).
+# Libraries (Compose, etc.) add their own profiles; AGP merges everything into the APK.
+
+# Classes directly in org.futo.inputmethod.latin (LatinIME, Suggest, WordComposer, dictionaries...)
+Lorg/futo/inputmethod/latin/*;
+HSPLorg/futo/inputmethod/latin/*->**(**)**
+
+Lorg/futo/inputmethod/keyboard/**;
+HSPLorg/futo/inputmethod/keyboard/**->**(**)**
+Lorg/futo/inputmethod/event/**;
+HSPLorg/futo/inputmethod/event/**->**(**)**
+Lorg/futo/inputmethod/engine/**;
+HSPLorg/futo/inputmethod/engine/**->**(**)**
+Lorg/futo/inputmethod/v2keyboard/**;
+HSPLorg/futo/inputmethod/v2keyboard/**->**(**)**
+Lorg/futo/inputmethod/compat/**;
+HSPLorg/futo/inputmethod/compat/**->**(**)**
+Lorg/futo/inputmethod/accessibility/**;
+HSPLorg/futo/inputmethod/accessibility/**->**(**)**
+Lorg/futo/inputmethod/latin/inputlogic/**;
+HSPLorg/futo/inputmethod/latin/inputlogic/**->**(**)**
+Lorg/futo/inputmethod/latin/common/**;
+HSPLorg/futo/inputmethod/latin/common/**->**(**)**
+Lorg/futo/inputmethod/latin/utils/**;
+HSPLorg/futo/inputmethod/latin/utils/**->**(**)**
+Lorg/futo/inputmethod/latin/settings/**;
+HSPLorg/futo/inputmethod/latin/settings/**->**(**)**
+Lorg/futo/inputmethod/latin/suggestions/**;
+HSPLorg/futo/inputmethod/latin/suggestions/**->**(**)**
+Lorg/futo/inputmethod/latin/tap/**;
+HSPLorg/futo/inputmethod/latin/tap/**->**(**)**
+Lorg/futo/inputmethod/latin/xlm/**;
+HSPLorg/futo/inputmethod/latin/xlm/**->**(**)**
+Lorg/futo/inputmethod/latin/swipe/**;
+HSPLorg/futo/inputmethod/latin/swipe/**->**(**)**
+Lorg/futo/inputmethod/latin/uix/**;
+HSPLorg/futo/inputmethod/latin/uix/**->**(**)**
+Lorg/futo/inputmethod/latin/spellcheck/**;
+HSPLorg/futo/inputmethod/latin/spellcheck/**->**(**)**
+Lorg/futo/inputmethod/latin/touchinputconsumer/**;
+HSPLorg/futo/inputmethod/latin/touchinputconsumer/**->**(**)**
+Lorg/futo/inputmethod/latin/personalization/**;
+HSPLorg/futo/inputmethod/latin/personalization/**->**(**)**
