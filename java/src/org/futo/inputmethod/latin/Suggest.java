@@ -234,7 +234,8 @@ public final class Suggest {
                 || wordComposer.isAttachedToNonWord()
                 // If the word is mostly caps, we never auto-correct because this is almost
                 // certainly intentional (and careful input)
-                || wordComposer.isMostlyCaps()
+                // (except with caps lock on: then the fix just comes out in capitals)
+                || (wordComposer.isMostlyCaps() && !wordComposer.isCapsLocked())
                 // We never auto-correct when suggestions are resumed because it would be unexpected
                 || wordComposer.isResumed()
                 // If the user just rejected a swipe input, it's likely they're typing a word that

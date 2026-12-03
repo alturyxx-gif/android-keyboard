@@ -159,13 +159,16 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
     )
 
     override fun addToHistory(
-        word: String,
+        typedWord: String,
         wasCapitalized: Boolean,
         ngramContext: NgramContext,
         timestamp: Long,
         blockOffensive: Boolean,
         importance: Int
     ) {
+        // A word typed in capitals ("DONT") is learned in normal case, so it doesn't come back
+        // in capitals when you type it normally ("NASA" stays: the dictionary has it that way)
+        val word = org.futo.inputmethod.latin.tap.CaseRules.forSaving(typedWord) { dictionaryFacilitator.isKnownAllCaps(it) }
         // Swipe plan, Stage 1: label the last swipe with the word that was actually kept
         org.futo.inputmethod.latin.swipe.SwipeRecording.onCommitted(context, word)
 
@@ -195,11 +198,12 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
     }
 
     override fun removeFromHistory(
-        word: String,
+        typedWord: String,
         ngramContext: NgramContext,
         timestamp: Long,
         eventType: Int
     ) {
+        val word = org.futo.inputmethod.latin.tap.CaseRules.forSaving(typedWord) { dictionaryFacilitator.isKnownAllCaps(it) }
         if(eventType == Constants.EVENT_REJECTION) {
             // The swiped word was deleted with backspace
             org.futo.inputmethod.latin.swipe.SwipeRecording.onRejected(context)

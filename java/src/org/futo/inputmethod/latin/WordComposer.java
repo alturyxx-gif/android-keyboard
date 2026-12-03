@@ -375,6 +375,16 @@ public final class WordComposer {
         return mCapsCount == size();
     }
 
+    /** Caps lock was on when this word was started (or is on now, before typing) */
+    public boolean isCapsLocked() {
+        return mCapitalizedMode == CAPS_MODE_AUTO_SHIFT_LOCKED
+                || mCapitalizedMode == CAPS_MODE_MANUAL_SHIFT_LOCKED;
+    }
+
+    public int getCapitalizedMode() {
+        return mCapitalizedMode;
+    }
+
     public boolean wasShiftedNoLock() {
         return mCapitalizedMode == CAPS_MODE_AUTO_SHIFTED
                 || mCapitalizedMode == CAPS_MODE_MANUAL_SHIFTED;

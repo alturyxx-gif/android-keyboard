@@ -304,3 +304,58 @@ class StillTypingSplitTest {
         assertEquals(1f, FuzzySplit.completionDistance("autocorr", "autocarr"))
     }
 }
+
+class CaseRulesTest {
+    private val known = { w: String -> w == "NASA" }
+    private fun shown(word: String, typed: String, capsLocked: Boolean = false, shifted: Boolean = false, autoCap: Boolean = false) =
+        CaseRules.apply(word, CaseRules.style(typed, capsLocked, shifted, autoCap), known)
+
+    @Test fun capsLockMakesEverythingCapitals() {
+        assertEquals("DON'T", shown("don't", "DOMT", capsLocked = true))
+        assertEquals("I'VE", shown("I've", "IVE", capsLocked = true))
+        assertEquals("PAKISTAN", shown("Pakistan", "", capsLocked = true)) // predictions too
+    }
+
+    @Test fun lowercaseTypingGivesLowercaseWithAutoCapitalsOff() {
+        assertEquals("i've", shown("I've", "ive"))
+        assertEquals("pakistan", shown("Pakistan", "pakist"))
+        assertEquals("dont", shown("DONT", "dont"))
+        assertEquals("i", shown("I", "")) // next-word predictions
+    }
+
+    @Test fun aShiftedFirstLetterCapitalizes() {
+        assertEquals("I've", shown("I've", "Ive"))
+        assertEquals("Dont", shown("DONT", "Dont")) // the apostrophe fix adds the apostrophe
+        assertEquals("Pakistan", shown("pakistan", "", shifted = true))
+    }
+
+    @Test fun withAutoCapitalsOnTheDictionaryCaseStaysButSavedCapitalsDont() {
+        assertEquals("I've", shown("I've", "ive", autoCap = true))
+        assertEquals("Pakistan", shown("Pakistan", "pakist", autoCap = true))
+        assertEquals("dont", shown("DONT", "dont", autoCap = true))
+        assertEquals("NASA", shown("NASA", "nasa", autoCap = true))
+    }
+
+    @Test fun savingAndTraining() {
+        assertEquals("dont", CaseRules.forSaving("DONT", known))
+        assertEquals("NASA", CaseRules.forSaving("NASA", known))
+        assertEquals("Pakistan", CaseRules.forSaving("Pakistan", known))
+        assertEquals("I", CaseRules.forSaving("I", known))
+        assertEquals("I said no to Ali", CaseRules.lineForTraining("I SAID NO to Ali"))
+        assertFalse(CaseRules.isAllCaps("I")); assertTrue(CaseRules.isAllCaps("DON'T"))
+    }
+
+    @Test fun wordMemoryIgnoresCase() {
+        val m = org.futo.inputmethod.latin.xlm.personal.RecentPhraseMemory()
+        m.learn(null, "DONT"); m.learn(null, "dont"); m.learn(null, "Dont")
+        assertEquals(3, m.count("dont")); assertEquals(3, m.count("DONT"))
+        // nothing is remembered in capitals
+        m.learn(null, "OK"); m.learn(null, "OK")
+        assertEquals(listOf("ok"), m.completions("o", minCount = 2).map { it.first })
+    }
+
+    @Test fun stretchedWords() {
+        for (w in listOf("whattt", "okkkk", "yooo", "nahhh", "girllllll", "exactlyyy", "hiii")) assertTrue(w, MissedSpaceSplit.isStretched(w))
+        for (w in listOf("all", "too", "coffee", "bookkeeper", "hello")) assertFalse(w, MissedSpaceSplit.isStretched(w))
+    }
+}

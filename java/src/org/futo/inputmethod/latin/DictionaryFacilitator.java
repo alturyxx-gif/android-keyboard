@@ -177,6 +177,12 @@ public interface DictionaryFacilitator {
 
     boolean isValidSpellingWord(final String word);
 
+    /**
+     * True when the dictionary (main, your own word list or contacts, not words learned from
+     * typing) has [word] only in capitals ("NASA"), so it stays in capitals when saved or shown.
+     */
+    boolean isKnownAllCaps(final String word);
+
     /** Highest frequency (0..255) of [word] in any dictionary, or NOT_A_PROBABILITY. */
     int getFrequency(final String word);
 

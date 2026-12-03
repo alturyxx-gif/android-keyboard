@@ -22,6 +22,7 @@ import org.futo.inputmethod.latin.DictionaryFacilitator
 import org.futo.inputmethod.latin.NgramContext
 import org.futo.inputmethod.latin.Suggest
 import org.futo.inputmethod.latin.SuggestedWords
+import org.futo.inputmethod.latin.WordComposer
 import org.futo.inputmethod.latin.SuggestedWords.SuggestedWordInfo
 import org.futo.inputmethod.latin.SuggestionBlacklist
 import org.futo.inputmethod.latin.common.ComposedData
@@ -152,7 +153,9 @@ public class LanguageModelFacilitator(
         val composedData: ComposedData,
         val ngramContext: NgramContext,
         val inputStyle: Int,
-        val sequenceId: Int
+        val sequenceId: Int,
+        /** Caps mode when this was asked for (WordComposer.CAPS_MODE_*): suggestions follow it */
+        val capsMode: Int = WordComposer.CAPS_MODE_OFF
     )
     private val sharedFlow = MutableSharedFlow<PredictionInputValues>(replay = 0, extraBufferCapacity = 1)
 
@@ -425,10 +428,16 @@ public class LanguageModelFacilitator(
         // ---- Custom build: Roman Urdu protection and instant learning ----
         val typedWord = values.composedData.mTypedWord
         val sentenceSoFar = values.ngramContext.fullContext.trim().lines().lastOrNull() ?: ""
-        val protectTyped = trainingEnabled && typedWord.isNotEmpty()
-                && (PersonalisationStore.urduVocab.shouldProtect(typedWord, sentenceSoFar) || isYourSlang(typedWord, suggestionResults))
+        // A letter held for effect ("whattt", "hiii", "broooo"): kept as typed, the plain word
+        // offered beside it (you undid 64% of autocorrections on these)
+        val stretched = typedWord.isNotEmpty() && org.futo.inputmethod.latin.tap.MissedSpaceSplit.isStretched(typedWord)
+        val protectTyped = typedWord.isNotEmpty() && (stretched || (trainingEnabled
+                && (PersonalisationStore.urduVocab.shouldProtect(typedWord, sentenceSoFar) || isYourSlang(typedWord, suggestionResults))))
         if(trainingEnabled) {
             addInstantSuggestions(suggestionResults, typedWord, sentenceSoFar, protectTyped)
+        } else if(protectTyped) {
+            val top = suggestionResults.maxOfOrNull { it.mScore } ?: 1000
+            suggestionResults.add(SuggestedWordInfo(typedWord, "", top + 1, SuggestedWordInfo.KIND_TYPED, null, 0, 0))
         }
         val exactFixAdded = !protectTyped && (addApostropheFix(suggestionResults, typedWord, sentenceSoFar, suggestedWordsDictList)
                 || addNumberRowFix(suggestionResults, typedWord))
@@ -444,6 +453,10 @@ public class LanguageModelFacilitator(
             }
         }
 
+        // Suggestions in the case you're typing in (caps lock -> CAPITALS, lowercase -> lowercase)
+        val cased = applyTypingCase(suggestionResults, typedWord, values.capsMode, settingsValues.mAutoCap)
+        wordComposer.adviseCapitalizedModeBeforeFetchingSuggestions(values.capsMode)
+
         val suggestedWords = Suggest.obtainNonBatchedInputSuggestedWords(
             wordComposer,
             values.inputStyle,
@@ -452,7 +465,7 @@ public class LanguageModelFacilitator(
                     && topIsKnownWord(suggestionResults, suggestedWordsDictList),
             -1,
             locale,
-            suggestionResults,
+            cased,
             settingsValues.mAutoCorrectionThreshold,
             // A digit slipped in from the number row may be autocorrected (it's a typo, not a number)
             settingsValues.mIsNumberRowEnabled || numberRowFixFor == typedWord
@@ -475,6 +488,33 @@ public class LanguageModelFacilitator(
 
 
         return suggestedWords
+    }
+
+    /**
+     * Every suggestion in the case you're typing in (see [org.futo.inputmethod.latin.tap.CaseRules]).
+     * Words are matched without case; this only changes how they're shown and applied.
+     */
+    private fun applyTypingCase(results: SuggestionResults, typedWord: String, capsMode: Int, autoCap: Boolean): SuggestionResults {
+        val style = org.futo.inputmethod.latin.tap.CaseRules.style(typedWord,
+            capsLocked = capsMode == WordComposer.CAPS_MODE_MANUAL_SHIFT_LOCKED || capsMode == WordComposer.CAPS_MODE_AUTO_SHIFT_LOCKED,
+            shifted = capsMode == WordComposer.CAPS_MODE_MANUAL_SHIFTED || capsMode == WordComposer.CAPS_MODE_AUTO_SHIFTED,
+            autoCap = autoCap)
+        val knownCaps = { w: String -> dictionaryFacilitator.isKnownAllCaps(w) }
+        val changed = results.mapNotNull { info ->
+            val w = org.futo.inputmethod.latin.tap.CaseRules.apply(info.mWord, style, knownCaps)
+            if(w == info.mWord) null else info to w
+        }
+        if(changed.isEmpty()) return results
+        // Changed in place (duplicates like "DONT"/"dont" are merged later, keeping the stronger)
+        results.removeAll(changed.map { it.first }.toSet())
+        for((info, w) in changed) {
+            results.add(SuggestedWordInfo(w, info.mPrevWordsContext, info.mScore, info.mKindAndFlags, info.mSourceDict,
+                info.mIndexOfTouchPointOfSecondWord, info.mAutoCommitFirstWordConfidence).also {
+                it.mOriginatesFromTransformerLM = info.mOriginatesFromTransformerLM
+                it.mOriginatesFromSwipeModel = info.mOriginatesFromSwipeModel
+            })
+        }
+        return results
     }
 
     /** The typed word that [addNumberRowFix] last added a correction for */
@@ -848,11 +888,15 @@ public class LanguageModelFacilitator(
                     return null
             }
 
+            // While typing a word: the mode it was started in; before a word: the keyboard's now
+            val capsMode = if(wordComposer.isComposingWord) wordComposer.capitalizedMode
+                else inputLogic.getActualCapsMode(settingsValues, keyboardSwitcher.keyboardShiftMode)
             val values = PredictionInputValues(
                 wordComposer.composedDataSnapshot,
                 ngramContext,
                 inputStyle,
-                ++currentSequenceId
+                ++currentSequenceId,
+                capsMode
             )
 
             return values

@@ -89,8 +89,9 @@ object TrainingDataBuilder {
         return if (space in 0 until cut.length - 1) cut.substring(space + 1) else cut
     }
 
+    /** Words typed in capitals are trained in normal case, so the model doesn't learn to shout */
     fun plainLine(entry: HistoryLogForTraining): String =
-        "${contextFor(entry)} ${entry.committedWord.trim()}".trim()
+        org.futo.inputmethod.latin.tap.CaseRules.lineForTraining("${contextFor(entry)} ${entry.committedWord.trim()}".trim())
 
     /** Relative importance of an entry, by how the word was chosen. */
     fun weight(entry: HistoryLogForTraining): Int = when (entry.importance) {
@@ -116,13 +117,14 @@ object TrainingDataBuilder {
     }
 
     private fun shortContext(entry: HistoryLogForTraining): String =
-        contextFor(entry).split(' ').filter { it.isNotBlank() }.takeLast(TYPO_CONTEXT_WORDS).joinToString(" ")
+        org.futo.inputmethod.latin.tap.CaseRules.lineForTraining(
+            contextFor(entry).split(' ').filter { it.isNotBlank() }.takeLast(TYPO_CONTEXT_WORDS).joinToString(" "))
 
     /** Typo-correction examples for one entry (the plain text is handled per message). */
     fun typoExamplesFor(entry: HistoryLogForTraining, random: Random): List<String> {
         val ctx = shortContext(entry)
-        val word = entry.committedWord.trim()
-        val misspelled = entry.misspelledWord?.trim()
+        val word = org.futo.inputmethod.latin.tap.CaseRules.lineForTraining(entry.committedWord.trim())
+        val misspelled = entry.misspelledWord?.trim()?.let { org.futo.inputmethod.latin.tap.CaseRules.lineForTraining(it) }
         val out = ArrayList<String>()
         when (entry.importance) {
             Importance.REVERTED_AUTOCORRECT, Importance.KEPT_TYPED -> {
@@ -303,13 +305,19 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
 
     fun clear() {
         unigrams.clear()
+        lowerCounts.clear()
         pairs.clear()
     }
 
+    /** Counts by lowercase word: "DONT", "Dont" and "dont" are one word */
+    private val lowerCounts = HashMap<String, Int>()
+
     fun learn(previousWord: String?, word: String) {
-        val w = word.trim()
+        // Typed in capitals: remembered in normal case (shown in the case you're typing)
+        val w = word.trim().let { if (org.futo.inputmethod.latin.tap.CaseRules.isAllCaps(it)) it.lowercase() else it }
         if (w.isEmpty() || w.any { it.isWhitespace() }) return
         unigrams[w] = (unigrams[w] ?: 0) + 1
+        lowerCounts[w.lowercase()] = (lowerCounts[w.lowercase()] ?: 0) + 1
         val p = previousWord?.trim()?.lowercase()
         if (!p.isNullOrEmpty()) {
             val m = pairs.getOrPut(p) { HashMap() }
@@ -323,7 +331,11 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
 
     fun forget(word: String) {
         val w = word.trim()
-        unigrams.remove(w)
+        unigrams.remove(w)?.let { n ->
+            val l = w.lowercase()
+            val left = (lowerCounts[l] ?: 0) - n
+            if (left > 0) lowerCounts[l] = left else lowerCounts.remove(l)
+        }
         pairs.values.forEach { it.remove(w) }
     }
 
@@ -344,7 +356,8 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
             .take(limit).map { it.key to it.value }
     }
 
-    fun count(word: String): Int = unigrams[word.trim()] ?: 0
+    /** How often you've kept [word], in any case */
+    fun count(word: String): Int = lowerCounts[word.trim().lowercase()] ?: 0
 
     fun learnFromHistory(entries: List<HistoryLogForTraining>) {
         for (e in entries) {

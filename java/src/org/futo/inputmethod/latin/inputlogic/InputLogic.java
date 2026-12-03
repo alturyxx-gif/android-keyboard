@@ -2382,7 +2382,7 @@ public final class InputLogic {
      *   KeyboardSwitcher#getKeyboardShiftMode() for possible values.
      * @return the actual caps mode the keyboard is in right now.
      */
-    private int getActualCapsMode(final SettingsValues settingsValues,
+    public int getActualCapsMode(final SettingsValues settingsValues,
             final int keyboardShiftMode) {
         if (keyboardShiftMode != WordComposer.CAPS_MODE_AUTO_SHIFTED) {
             return keyboardShiftMode;

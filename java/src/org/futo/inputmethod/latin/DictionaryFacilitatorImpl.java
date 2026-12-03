@@ -952,6 +952,18 @@ public class DictionaryFacilitatorImpl implements DictionaryFacilitator {
         return isValidWord(word, ALL_DICTIONARY_TYPES);
     }
 
+    private static final String[] NOT_LEARNED_DICTIONARY_TYPES = new String[] {
+            Dictionary.TYPE_MAIN, Dictionary.TYPE_USER, Dictionary.TYPE_CONTACTS };
+
+    @Override
+    public boolean isKnownAllCaps(final String word) {
+        if (!org.futo.inputmethod.latin.tap.CaseRules.INSTANCE.isAllCaps(word)) return false;
+        final String lower = word.toLowerCase(Locale.ROOT);
+        if (isValidWord(lower, NOT_LEARNED_DICTIONARY_TYPES)) return false;
+        if (isValidWord(StringUtils.capitalizeFirstCodePoint(lower, Locale.ROOT), NOT_LEARNED_DICTIONARY_TYPES)) return false;
+        return isValidWord(word, NOT_LEARNED_DICTIONARY_TYPES);
+    }
+
     public boolean isValidSuggestionWord(final String word) {
         return isValidWord(word, ALL_DICTIONARY_TYPES);
     }
