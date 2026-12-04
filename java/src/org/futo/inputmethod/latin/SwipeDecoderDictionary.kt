@@ -258,6 +258,14 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
 
         var debugLogUntil: Long = 0L
 
+        /**
+         * The keyboard's main typing model, for re-scoring swipes that start a sentence:
+         * (text before, candidates) -> log-probability of each candidate. Set by the IME.
+         */
+        @Volatile var sentenceScorer: (suspend (String, List<String>) -> FloatArray?)? = null
+        /** Longest the swipe result waits for the typing model (it's skipped if busy) */
+        const val SENTENCE_SCORE_TIMEOUT_MS = 120L
+
         private var prevKeyboard: Keyboard? = null
         var appliedLayoutInfo: LayoutInfoForModel = LayoutInfoForModel.DEFAULT
             private set
@@ -456,11 +464,24 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
         val keyboardHeight = kb.mBaseHeight - kb.mPadding.bottom
 
         val earliestTime = segments[0].t.get(0).toFloat()
-        val transformSegment = { seg: InputPointers.GestureSegment -> SwipeDecoder.SwipeSeg(
-            x = seg.x.primitiveArray.take(seg.x.length).map {
+        // Your touch model (where you really land on each key, learned from taps): the swipe
+        // path is shifted back by that drift before the engine reads it
+        val touchKeys = try {
+            if (org.futo.inputmethod.latin.tap.TapPredictor.enabled) org.futo.inputmethod.latin.tap.TapKeyResolver.lettersOf(kb) else emptyList()
+        } catch (e: Exception) { emptyList() }
+        val drifts = if (touchKeys.size < 20) emptyList() else {
+            val tm = org.futo.inputmethod.latin.tap.TapPredictor.touchModel(context)
+            org.futo.inputmethod.latin.tap.SwipeAdjust.drifts(touchKeys) { tm.forKey(it) }
+        }
+        val corrected = { seg: InputPointers.GestureSegment ->
+            if (drifts.isEmpty()) seg.x.primitiveArray to seg.y.primitiveArray
+            else org.futo.inputmethod.latin.tap.SwipeAdjust.correct(seg.x.primitiveArray, seg.y.primitiveArray, seg.x.length, touchKeys, drifts)
+        }
+        val transformSegment = { seg: InputPointers.GestureSegment -> val (cx, cy) = corrected(seg); SwipeDecoder.SwipeSeg(
+            x = cx.take(seg.x.length).map {
                 it.toFloat() / keyboardWidth * appliedLayoutInfo.sx + appliedLayoutInfo.ox
             }.toFloatArray(),
-            y = seg.y.primitiveArray.take(seg.y.length).map {
+            y = cy.take(seg.y.length).map {
                 minOf(1.0f, (it.toFloat() / keyboardHeight) * (4.0f / 3.0f) * appliedLayoutInfo.sy + appliedLayoutInfo.oy )
             }.toFloatArray(),
             t = seg.t.primitiveArray.take(seg.t.length).map { it - earliestTime }.toFloatArray()
@@ -588,10 +609,39 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
             Log.d("SwipeDecoderDictionary", "outputs = ${results.joinToString { "Word(\"${it.word}\", score=${it.score}, lm=${it.lmScore}, ctc=${it.ctcScore})" }}")
         }
 
+        // A swipe that starts a sentence: the engine's context model didn't run (no words before
+        // it, and it can't see punctuation), so "if" lost to the far more common "of". The main
+        // typing model knows a sentence is starting: let it re-score the top candidates.
+        val textBefore = ngramContext?.fullContext?.substringAfterLast('\n') ?: ""
+        var scores = FloatArray(results.size) { results[it].score }
+        if (useHighBeam && results.size >= 2 && org.futo.inputmethod.latin.tap.SwipeAdjust.isSentenceStart(textBefore)) {
+            val scorer = sentenceScorer
+            var note = "not re-scored (typing model not available)"
+            if (scorer != null) try {
+                val prefix = textBefore.trimEnd()
+                val forms = results.map { org.futo.inputmethod.latin.tap.SwipeAdjust.sentenceForm(it.word) }
+                val t0 = System.nanoTime()
+                val lm = kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(SENTENCE_SCORE_TIMEOUT_MS) { scorer(prefix, forms) }
+                }
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                if (lm != null) {
+                    val before = results[scores.indices.maxByOrNull { scores[it] } ?: 0].word
+                    scores = org.futo.inputmethod.latin.tap.SwipeAdjust.rerank(scores, lm)
+                    val after = results[scores.indices.maxByOrNull { scores[it] } ?: 0].word
+                    note = (if (before != after) "re-scored by the typing model: $before -> $after" else "re-scored by the typing model, kept $before") + " ($ms ms)"
+                } else note = "not re-scored (typing model not loaded or busy, $ms ms)"
+            } catch (e: Exception) {
+                Log.w("SwipeDecoderDictionary", "Sentence-start re-scoring failed", e)
+                note = "re-scoring failed"
+            }
+            SwipeDiagnostics.lastSwipe.value?.let { SwipeDiagnostics.lastSwipe.value = it.copy(sentenceStart = note) }
+        }
+
         val list = ArrayList<SuggestedWords.SuggestedWordInfo>(results.size)
-        results.forEach {
+        results.forEachIndexed { i, it ->
             list.add(SuggestedWords.SuggestedWordInfo(
-                it.word, "", (it.score * 1000.0f + 10000.0f).toInt(), SuggestedWords.SuggestedWordInfo.KIND_CORRECTION, this, 0, 0
+                it.word, "", (scores[i] * 1000.0f + 10000.0f).toInt(), SuggestedWords.SuggestedWordInfo.KIND_CORRECTION, this, 0, 0
             ).apply {
                 mOriginatesFromSwipeModel = true
             })

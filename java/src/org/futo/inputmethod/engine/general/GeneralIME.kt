@@ -26,6 +26,7 @@ import org.futo.inputmethod.engine.NonExpandableSuggestionBar
 import org.futo.inputmethod.event.Event
 import org.futo.inputmethod.event.InputTransaction
 import org.futo.inputmethod.keyboard.KeyboardSwitcher
+import org.futo.inputmethod.latin.SwipeDecoderDictionary
 import org.futo.inputmethod.latin.BuildConfig
 import org.futo.inputmethod.latin.Dictionary
 import org.futo.inputmethod.latin.DictionaryFacilitator
@@ -157,6 +158,15 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
         modelProvider = { languageModelFacilitator.getLanguageModelForGrammar() },
         isEnglish = { settings.current?.mLocale?.language == "en" }
     )
+
+    init {
+        // Swipes that start a sentence are re-scored by the typing model ("if", not "of")
+        SwipeDecoderDictionary.sentenceScorer = { prefix, words ->
+            // Only when the model is already loaded: loading it would take seconds
+            if (!languageModelFacilitator.isModelReady()) null
+            else languageModelFacilitator.getLanguageModelForGrammar()?.scoreContinuations(prefix, words)
+        }
+    }
 
     override fun addToHistory(
         typedWord: String,

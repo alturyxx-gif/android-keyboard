@@ -412,3 +412,50 @@ class PerformanceFixesTest {
         assertEquals(searches, FuzzySplit.lastSearches)
     }
 }
+
+class SwipeAdjustTest {
+    private val keys = "qwertyuiop".mapIndexed { i, c -> LetterKey(c, i * 100f, 0f, 100f, 150f) } +
+        "asdfghjkl".mapIndexed { i, c -> LetterKey(c, 50f + i * 100f, 150f, 100f, 150f) }
+
+    @Test fun sentenceStarts() {
+        assertTrue(SwipeAdjust.isSentenceStart(""))
+        assertTrue(SwipeAdjust.isSentenceStart("   "))
+        assertTrue(SwipeAdjust.isSentenceStart("Hello there. "))
+        assertTrue(SwipeAdjust.isSentenceStart("really?! "))
+        assertTrue(SwipeAdjust.isSentenceStart("he said \"stop.\" "))
+        assertTrue(SwipeAdjust.isSentenceStart("first line\n"))
+        assertFalse(SwipeAdjust.isSentenceStart("so "))
+        assertFalse(SwipeAdjust.isSentenceStart("one, "))
+    }
+
+    @Test fun theTypingModelCanTurnOfIntoIf() {
+        // the swipe engine's scores at a sentence start, "if" swiped a bit towards "o" (measured gap ~2)
+        val engine = floatArrayOf(5.2f, 3.2f, 1.6f)            // of, if, is
+        val lm = floatArrayOf(-7.5f, -5.5f, -8.0f)              // "Of", "If", "Is" starting a sentence (~2 nats apart)
+        val r = SwipeAdjust.rerank(engine, lm)
+        assertTrue(r[1] > r[0])
+        // a swipe clearly on "o" (gap ~5.5) stays "of"
+        val r2 = SwipeAdjust.rerank(floatArrayOf(8.7f, 3.2f), floatArrayOf(-7.5f, -5.5f))
+        assertTrue(r2[0] > r2[1])
+        // unscored candidates fall back, nothing breaks on mismatched sizes
+        assertEquals(2, SwipeAdjust.rerank(floatArrayOf(1f, 2f), floatArrayOf(Float.NEGATIVE_INFINITY, -1f)).size)
+        assertEquals(1f, SwipeAdjust.rerank(floatArrayOf(1f, 2f), floatArrayOf(-1f))[0])
+    }
+
+    @Test fun swipePointsAreShiftedBackByYourDrift() {
+        // you land 0.2 key widths right of "i" and "o"
+        val drifts = SwipeAdjust.drifts(keys) { c -> if (c == 'i' || c == 'o') floatArrayOf(0.2f, 0f, 0.3f, 0.3f) else floatArrayOf(0f, 0f, 0.3f, 0.3f) }
+        assertEquals(2, drifts.size)
+        val i = keys.first { it.letter == 'i' }
+        val (dx, dy) = SwipeAdjust.driftAt(i.cx + 20f, i.cy, keys, drifts)
+        assertTrue("dx=$dx", dx > 5f && dx <= 20f)
+        assertEquals(0f, dy, 0.01f)
+        // far away (left side) almost nothing
+        val a = keys.first { it.letter == 'a' }
+        assertTrue(kotlin.math.abs(SwipeAdjust.driftAt(a.cx, a.cy, keys, drifts).first) < 1f)
+        val (xs, _) = SwipeAdjust.correct(intArrayOf((i.cx + 20f).toInt()), intArrayOf(i.cy.toInt()), 1, keys, drifts)
+        assertTrue(xs[0] < i.cx + 20f)
+        // no drifts learned: unchanged
+        assertEquals(0f, SwipeAdjust.driftAt(i.cx, i.cy, keys, emptyList()).first)
+    }
+}

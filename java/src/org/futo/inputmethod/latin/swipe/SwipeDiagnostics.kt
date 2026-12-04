@@ -19,6 +19,8 @@ object SwipeDiagnostics {
         val contextMs: Float,
         val beamWidth: Int,
         val candidates: List<String>,
+        /** Sentence-start re-scoring by the typing model: what happened ("" = not a sentence start) */
+        val sentenceStart: String = "",
     )
 
     /** Why the layout refiner is (or isn't) used for the current keyboard. */
