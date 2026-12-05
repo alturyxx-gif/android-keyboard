@@ -19,10 +19,14 @@
 #include "ggml/ModelMeta.h"
 
 namespace latinime {
-    // Personalisation training settings (tuned on the host with exp_train, see tests_host)
-static constexpr float kTrainingEpochs = 6.0f;
+    // Personalisation training settings (tuned on the host with exp_train, see tests_host).
+    // 6 passes at 2e-3 fitted the old messages so closely that new messages got LESS likely
+    // (-0.53 nats/word on the newest 100 held-out messages) and everyday English collapsed
+    // (-13.6). 2 passes at 5e-4 on the same data: newest messages +1.10 nats/word (~3x more
+    // likely), everyday English +0.93. Also about 3x shorter runs.
+static constexpr float kTrainingEpochs = 2.0f;
 static constexpr int kMinTrainingSteps = 4;
-static constexpr float kTrainingLearningRate = 2e-3f;
+static constexpr float kTrainingLearningRate = 5e-4f;
 
 struct AdapterTrainerState {
         std::string baseModelPath;

@@ -325,6 +325,9 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
             if (accepted) {
                 PersonalAdapterFiles.setScaleMultiplier(pending, multiplier)
                 PersonalAdapterFiles.promote(modelFile)
+                // The automatic strength judged the previous adjustment: a new one starts at full
+                // (it was tested on your newest messages just now); the daily checks take over again
+                PersonalisationStore.resetAutoStrength(applicationContext)
             } else {
                 pending.delete()
             }
