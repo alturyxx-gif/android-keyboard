@@ -62,9 +62,10 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
     override suspend fun doWork(): Result {
         if(!context.getSetting(USE_TRANSFORMER_FINETUNING)) return Result.success()
         if(!context.isDirectBootUnlocked) return Result.retry()
-        // Training only ever runs while you're not using the phone (screen off), including
-        // "Train now": it keeps several cores busy for half an hour and would make everything
-        // stutter. If the screen turns on during a run, it stops after the current step.
+        // Automatic runs only happen while you're not using the phone (screen off): they keep
+        // several cores busy and would make everything stutter, so if the screen turns on during
+        // one it stops after the current step. "Train now" starts right away and keeps going
+        // with the screen on (stop it from its notification).
         manual = inputData.getBoolean(KEY_MANUAL, false)
         if(phoneInUse()) {
             Log.i(TAG, "Phone in use, training later")
@@ -100,12 +101,16 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
         return Result.success()
     }
 
-    /** True when the screen is on (you're using the phone): training never runs then. */
+    /** True when the screen is on (you're using the phone): automatic runs never train then. */
     private var manual = false
     private fun phoneInUse(): Boolean {
+        if (manual) return false // you pressed "Train now": it runs whatever the screen does
         val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
         return pm.isInteractive
     }
+
+    /** "Train now" runs as an expedited job, which shows its notification straight away */
+    override suspend fun getForegroundInfo(): ForegroundInfo = createForegroundInfo("Learning from your typing...")
 
     private class TrainingStoppedException(why: String) : Exception(why)
 
@@ -440,17 +445,22 @@ fun scheduleTrainingWorkerBackground(context: Context) {
     )
 }
 
-/** "Train now" button. */
+/**
+ * "Train now" button: starts right away, screen on or off (it used to wait for the screen to be
+ * off, and Android's battery saving then kept postponing it, so it often never ran).
+ */
 fun scheduleTrainingWorkerImmediately(context: Context, model: ModelInfoLoader? = null, trainingData: String? = null) {
     val workRequest = OneTimeWorkRequestBuilder<TrainingWorker>()
-        .setInitialDelay(0, TimeUnit.SECONDS)
         .setInputData(androidx.work.workDataOf(KEY_MANUAL to true))
-        // Waits for the screen to be off: checks again every 5 minutes
-        .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 5L, TimeUnit.MINUTES)
+        // Run now; if Android's quota for urgent jobs is used up, run as a normal job (still now)
+        .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         .addTag(WORKER_TAG)
         .build()
 
-    workManager(context).enqueueUniqueWork(IMMEDIATE_NAME, ExistingWorkPolicy.KEEP, workRequest)
+    // REPLACE: an older "Train now" still waiting from a previous version must not block this one
+    // (the button is disabled while a run is in progress, so this never cancels a running one)
+    val policy = if (TrainingWorkerStatus.isTraining.value) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+    workManager(context).enqueueUniqueWork(IMMEDIATE_NAME, policy, workRequest)
 }
 
 val NUM_TRAINING_RUNS_KEY = intPreferencesKey("training_runs_count")
