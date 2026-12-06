@@ -61,7 +61,7 @@ fun SwipeEngineStatus() {
                     "(model ${"%.1f".format(l.encoderMs)}, refiner ${"%.1f".format(l.refinerMs)}, " +
                     "word search ${"%.1f".format(l.searchMs)}, context ${"%.1f".format(l.contextMs)})\n")
             append("Top words: ${l.candidates.take(4).joinToString(", ")}\n")
-            if (l.sentenceStart.isNotEmpty()) append("Sentence start: ${l.sentenceStart}\n")
+            if (l.sentenceStart.isNotEmpty()) append("Typing model check: ${l.sentenceStart}\n")
             append("${DateUtils.getRelativeTimeSpanString(l.timeMillis)}\n\n")
         }
         append("Refiner check: $refiner")

@@ -429,17 +429,22 @@ class SwipeAdjustTest {
     }
 
     @Test fun theTypingModelCanTurnOfIntoIf() {
-        // the swipe engine's scores at a sentence start, "if" swiped a bit towards "o" (measured gap ~2)
-        val engine = floatArrayOf(5.2f, 3.2f, 1.6f)            // of, if, is
-        val lm = floatArrayOf(-7.5f, -5.5f, -8.0f)              // "Of", "If", "Is" starting a sentence (~2 nats apart)
-        val r = SwipeAdjust.rerank(engine, lm)
+        // engine scores at a sentence start, "if" swiped a bit towards "o"; the typing model's
+        // measured scores for "Of", "If", "Is" starting a sentence (If is ~3.8 above Of)
+        val engine = floatArrayOf(5.2f, 3.6f, 1.6f)              // of, if, is
+        val lm = floatArrayOf(-13.2f, -9.4f, -11.0f)
+        val r = SwipeAdjust.rerank(engine, lm, SwipeAdjust.SENTENCE_START_WEIGHT)
         assertTrue(r[1] > r[0])
-        // a swipe clearly on "o" (gap ~5.5) stays "of"
-        val r2 = SwipeAdjust.rerank(floatArrayOf(8.7f, 3.2f), floatArrayOf(-7.5f, -5.5f))
+        // a swipe clearly on "o" (engine gap ~5.5) stays "of"
+        val r2 = SwipeAdjust.rerank(floatArrayOf(8.7f, 3.2f), floatArrayOf(-13.2f, -9.4f), SwipeAdjust.SENTENCE_START_WEIGHT)
         assertTrue(r2[0] > r2[1])
+        // mid-sentence the typing model counts less
+        val r3 = SwipeAdjust.rerank(floatArrayOf(5.2f, 3.6f), floatArrayOf(-13.2f, -9.4f), SwipeAdjust.MID_SENTENCE_WEIGHT)
+        assertTrue(r3[0] > r3[1])
         // unscored candidates fall back, nothing breaks on mismatched sizes
         assertEquals(2, SwipeAdjust.rerank(floatArrayOf(1f, 2f), floatArrayOf(Float.NEGATIVE_INFINITY, -1f)).size)
         assertEquals(1f, SwipeAdjust.rerank(floatArrayOf(1f, 2f), floatArrayOf(-1f))[0])
+        assertEquals("I'm", SwipeAdjust.midForm("i'm")); assertEquals("so", SwipeAdjust.midForm("so"))
     }
 
     @Test fun swipePointsAreShiftedBackByYourDrift() {
@@ -457,5 +462,31 @@ class SwipeAdjustTest {
         assertTrue(xs[0] < i.cx + 20f)
         // no drifts learned: unchanged
         assertEquals(0f, SwipeAdjust.driftAt(i.cx, i.cy, keys, emptyList()).first)
+    }
+}
+
+class ChatWordsTest {
+    private val words = setOf("no", "yo", "hey", "ok", "so", "come", "too", "see")
+    private val isWord = { w: String -> w.lowercase() in words }
+
+    @Test fun chatAbbreviationsAreKept() {
+        for (w in listOf("lmk", "omw", "jk", "gn", "iykyk", "LMK", "ngl")) assertTrue(w, InputRules.isChatAbbreviation(w))
+        assertFalse(InputRules.isChatAbbreviation("hello"))
+    }
+
+    @Test fun shortDoubledWordsAreKept() {
+        for (w in listOf("noo", "yoo", "heyy", "okk", "soo")) assertTrue(w, InputRules.isEmphasisDouble(w, isWord))
+        assertFalse(InputRules.isEmphasisDouble("too", isWord))     // a word itself
+        assertFalse(InputRules.isEmphasisDouble("comee", isWord))   // longer: a slip, still corrected
+        assertFalse(InputRules.isEmphasisDouble("abb", isWord))     // "ab" isn't a word
+        assertFalse(InputRules.isEmphasisDouble("see", isWord))
+    }
+
+    @Test fun twoWordFixesNeverEndInALoneLetter() {
+        assertTrue(InputRules.endsWithLoneLetter("go a"))
+        assertTrue(InputRules.endsWithLoneLetter("i age a"))
+        assertFalse(InputRules.endsWithLoneLetter("can I"))
+        assertFalse(InputRules.endsWithLoneLetter("a lot"))
+        assertFalse(InputRules.endsWithLoneLetter("hello"))
     }
 }

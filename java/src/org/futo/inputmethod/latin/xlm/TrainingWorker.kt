@@ -131,6 +131,12 @@ class TrainingWorker(val context: Context, val parameters: WorkerParameters) : C
         try {
             val since = PersonalisationStore.runs(applicationContext).filter { it.accepted && it.modelName == modelName }
                 .maxOfOrNull { it.timeStamp } ?: return
+            // Once a day per adjustment: every automatic attempt used to run it (and load the model
+            // twice), e.g. 7 times in 5 hours on the same words while the phone kept being picked up
+            val nowSec = System.currentTimeMillis() / 1000
+            val recent = PersonalisationStore.modelChecks(applicationContext).lastOrNull()
+            if (recent != null && recent["sinceKeptRun"] == since.toString() &&
+                nowSec - (recent["time"]?.toLongOrNull() ?: 0L) < DAILY_CHECK_GAP_SECONDS) return
             val lines = org.futo.inputmethod.latin.xlm.personal.TrainingDataBuilder.checkLines(entries, since)
             if (lines.size < 15) return
             // At the adjustment's full strength (not the automatic one), so it can recover
@@ -425,6 +431,8 @@ private const val IMMEDIATE_NAME = "personalisation_training_now"
  * (FUTO's version required Android's "device idle", which on many phones almost never happens.)
  */
 private const val KEY_MANUAL = "manual"
+/** The daily check runs at most this often for the same adjustment (a new kept training resets it) */
+private const val DAILY_CHECK_GAP_SECONDS = 20 * 3600L
 
 fun scheduleTrainingWorkerBackground(context: Context) {
     if(!context.isDirectBootUnlocked) return

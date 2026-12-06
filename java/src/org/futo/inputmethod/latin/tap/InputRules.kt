@@ -58,6 +58,46 @@ object InputRules {
 
     fun protectSlang(typedCount: Int, correctionCount: Int): Boolean = typedCount >= MIN_KEPT && typedCount >= correctionCount
 
+    /**
+     * Chat abbreviations: never autocorrected, even the first time (slang protection only starts
+     * after you've kept a word twice). From your undone autocorrections: lmk -> lol, omw -> one,
+     * jk -> ik, gn -> yk, iykyk -> you.
+     */
+    val CHAT_ABBREVIATIONS: Set<String> = setOf(
+        "lmk", "omw", "jk", "gn", "gm", "iykyk", "idk", "idc", "ngl", "fr", "frfr", "tbh", "wyd", "wbu", "hbu",
+        "hmu", "ily", "ilysm", "smh", "imo", "imho", "btw", "nvm", "brb", "ttyl", "irl", "ikr", "ofc", "istg",
+        "tmr", "tmrw", "rn", "ty", "tysm", "np", "yw", "lol", "lmao", "lmfao", "rofl", "bc", "cuz", "pls", "plz",
+        "thx", "tho", "dm", "dms", "fyi", "asap", "ong", "bruh", "kk", "ik", "yk", "wtf", "wth", "omg", "ttys",
+        "gtg", "g2g", "afaik", "tbf", "ftw", "fomo", "rip", "atm", "sus", "nah", "ye", "yea", "ya",
+    )
+
+    fun isChatAbbreviation(word: String): Boolean = word.lowercase() in CHAT_ABBREVIATIONS
+
+    /**
+     * A short word with its last letter doubled for effect ("noo", "yoo", "heyy", "okk"): kept as
+     * typed when it isn't a word itself but is one without the extra letter. Up to 4 letters, so
+     * a slip at the end of a longer word ("comee") is still corrected. 3+ repeats: see isStretched.
+     */
+    fun isEmphasisDouble(typed: String, isWord: (String) -> Boolean): Boolean {
+        if (typed.length !in 3..4 || !typed.all { it.isLetter() }) return false
+        val l = typed.lowercase()
+        if (l[l.length - 1] != l[l.length - 2]) return false
+        if (isWord(typed) || isWord(l)) return false
+        val shorter = l.dropLast(1)
+        return isWord(shorter) || isChatAbbreviation(shorter)
+    }
+
+    /**
+     * A two-word suggestion ending in a lone letter ("gona" -> "go a"): never right as a fix.
+     * "I" can end one ("can I").
+     */
+    fun endsWithLoneLetter(suggestion: String): Boolean {
+        val parts = suggestion.trim().split(' ')
+        if (parts.size < 2) return false
+        val last = parts.last()
+        return last.length == 1 && last != "I"
+    }
+
     // ---- Field-aware behaviour (field types from FieldType) ----
     private val NO_EXTRAS = setOf("search", "url", "email address")
     private val NO_AUTOCORRECT = setOf("url", "email address")

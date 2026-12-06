@@ -64,13 +64,14 @@ object SwipeAdjust {
     }
 
     /**
-     * How much the typing model's opinion counts. Its log-probabilities are on about the same
-     * scale as the swipe engine's scores; at a sentence start the engine had no context score
-     * at all, so this weighs a little more than the engine's own context weight (0.7).
-     * Measured on the engine: an "if" swiped a little towards "o" loses to "of" by ~2-3 points,
-     * one clearly on "o" by ~5.5; "If" vs "Of" starting a sentence is typically ~1.5-2.5 nats.
+     * How much the typing model's opinion counts (its log-probabilities, on the swipe engine's
+     * score scale). Tuned on your 1,406 recorded swipes replayed on the desktop engine:
+     *  - sentence starts (410): 0 -> 77.6% right, 0.5 -> 82.7% (30 fixed, 9 broken), 1.5 -> 81.0%
+     *  - mid-sentence (993, where the engine's own context model already runs): 0 -> 83.9%,
+     *    0.25 -> 85.1% (21 fixed, 9 broken), 1.0 -> 83.9%
      */
-    var LM_WEIGHT = 1.5f
+    const val SENTENCE_START_WEIGHT = 0.5f
+    const val MID_SENTENCE_WEIGHT = 0.25f
     /** A candidate the typing model couldn't score counts as this much below the best */
     const val UNSCORED = 8f
 
@@ -78,15 +79,19 @@ object SwipeAdjust {
      * [scores]: the swipe engine's scores (higher = better); [lm]: the typing model's
      * log-probability of each candidate starting the sentence. Returns the new scores.
      */
-    fun rerank(scores: FloatArray, lm: FloatArray): FloatArray {
+    fun rerank(scores: FloatArray, lm: FloatArray, weight: Float = SENTENCE_START_WEIGHT): FloatArray {
         if (scores.size != lm.size || scores.isEmpty()) return scores
         val best = lm.filter { it.isFinite() }.maxOrNull() ?: return scores
         return FloatArray(scores.size) { i ->
             val rel = if (lm[i].isFinite()) lm[i] - best else -UNSCORED
-            scores[i] + LM_WEIGHT * rel
+            scores[i] + weight * rel
         }
     }
 
     /** How the word would be written starting a sentence ("if" -> "If"), for the typing model */
     fun sentenceForm(word: String): String = word.replaceFirstChar { it.uppercaseChar() }
+
+    /** Mid-sentence: as it is, except "i" and its contractions, which the model knows as "I" */
+    fun midForm(word: String): String =
+        if (word == "i" || word.startsWith("i'")) "I" + word.substring(1) else word
 }

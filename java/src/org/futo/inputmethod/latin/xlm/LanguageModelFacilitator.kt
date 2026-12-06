@@ -317,6 +317,8 @@ public class LanguageModelFacilitator(
 
         val suggestedWordsDictList = suggestedWordsDict.mSuggestedWordInfoList.filter {
             suggestionBlacklist.isSuggestedWordOk(it)
+                // The dictionary's own two-word fixes ending in a lone letter ("gona" -> "go a")
+                && !org.futo.inputmethod.latin.tap.InputRules.endsWithLoneLetter(it.mWord)
         }.toMutableList()
 
         var maxWordDict = suggestedWordsDictList.maxByOrNull {
@@ -431,7 +433,12 @@ public class LanguageModelFacilitator(
         // A letter held for effect ("whattt", "hiii", "broooo"): kept as typed, the plain word
         // offered beside it (you undid 64% of autocorrections on these)
         val stretched = typedWord.isNotEmpty() && org.futo.inputmethod.latin.tap.MissedSpaceSplit.isStretched(typedWord)
-        val protectTyped = typedWord.isNotEmpty() && (stretched || (trainingEnabled
+        // Chat abbreviations (lmk, omw, jk...) and short doubled words ("noo", "heyy"): kept too
+        val chatWord = typedWord.isNotEmpty() && (org.futo.inputmethod.latin.tap.InputRules.isChatAbbreviation(typedWord)
+                || org.futo.inputmethod.latin.tap.InputRules.isEmphasisDouble(typedWord) {
+                    dictionaryFacilitator.isValidSpellingWord(it) || dictionaryFacilitator.isValidSpellingWord(it.lowercase())
+                })
+        val protectTyped = typedWord.isNotEmpty() && (stretched || chatWord || (trainingEnabled
                 && (PersonalisationStore.urduVocab.shouldProtect(typedWord, sentenceSoFar) || isYourSlang(typedWord, suggestionResults))))
         if(trainingEnabled) {
             addInstantSuggestions(suggestionResults, typedWord, sentenceSoFar, protectTyped)

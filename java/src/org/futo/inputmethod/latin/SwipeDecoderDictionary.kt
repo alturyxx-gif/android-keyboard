@@ -609,30 +609,38 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
             Log.d("SwipeDecoderDictionary", "outputs = ${results.joinToString { "Word(\"${it.word}\", score=${it.score}, lm=${it.lmScore}, ctc=${it.ctcScore})" }}")
         }
 
-        // A swipe that starts a sentence: the engine's context model didn't run (no words before
-        // it, and it can't see punctuation), so "if" lost to the far more common "of". The main
-        // typing model knows a sentence is starting: let it re-score the top candidates.
+        // The keyboard's main typing model re-scores the engine's top candidates. At a sentence
+        // start the engine's own context model didn't run (no words before, and it can't see
+        // punctuation), so "if"/"oh" lost to the far more common "of"; mid-sentence it adds a
+        // lighter second opinion. See SwipeAdjust for the measured weights.
         val textBefore = ngramContext?.fullContext?.substringAfterLast('\n') ?: ""
         var scores = FloatArray(results.size) { results[it].score }
-        if (useHighBeam && results.size >= 2 && org.futo.inputmethod.latin.tap.SwipeAdjust.isSentenceStart(textBefore)) {
+        if (useHighBeam && results.size >= 2) {
+            val start = org.futo.inputmethod.latin.tap.SwipeAdjust.isSentenceStart(textBefore)
             val scorer = sentenceScorer
             var note = "not re-scored (typing model not available)"
             if (scorer != null) try {
                 val prefix = textBefore.trimEnd()
-                val forms = results.map { org.futo.inputmethod.latin.tap.SwipeAdjust.sentenceForm(it.word) }
+                val forms = results.map {
+                    if (start) org.futo.inputmethod.latin.tap.SwipeAdjust.sentenceForm(it.word)
+                    else org.futo.inputmethod.latin.tap.SwipeAdjust.midForm(it.word)
+                }
+                val weight = if (start) org.futo.inputmethod.latin.tap.SwipeAdjust.SENTENCE_START_WEIGHT
+                    else org.futo.inputmethod.latin.tap.SwipeAdjust.MID_SENTENCE_WEIGHT
                 val t0 = System.nanoTime()
                 val lm = kotlinx.coroutines.runBlocking {
                     kotlinx.coroutines.withTimeoutOrNull(SENTENCE_SCORE_TIMEOUT_MS) { scorer(prefix, forms) }
                 }
                 val ms = (System.nanoTime() - t0) / 1_000_000
+                val where = if (start) "sentence start" else "mid-sentence"
                 if (lm != null) {
                     val before = results[scores.indices.maxByOrNull { scores[it] } ?: 0].word
-                    scores = org.futo.inputmethod.latin.tap.SwipeAdjust.rerank(scores, lm)
+                    scores = org.futo.inputmethod.latin.tap.SwipeAdjust.rerank(scores, lm, weight)
                     val after = results[scores.indices.maxByOrNull { scores[it] } ?: 0].word
-                    note = (if (before != after) "re-scored by the typing model: $before -> $after" else "re-scored by the typing model, kept $before") + " ($ms ms)"
-                } else note = "not re-scored (typing model not loaded or busy, $ms ms)"
+                    note = "$where: " + (if (before != after) "re-scored by the typing model: $before -> $after" else "re-scored by the typing model, kept $before") + " ($ms ms)"
+                } else note = "$where: not re-scored (typing model not loaded or busy, $ms ms)"
             } catch (e: Exception) {
-                Log.w("SwipeDecoderDictionary", "Sentence-start re-scoring failed", e)
+                Log.w("SwipeDecoderDictionary", "Swipe re-scoring failed", e)
                 note = "re-scoring failed"
             }
             SwipeDiagnostics.lastSwipe.value?.let { SwipeDiagnostics.lastSwipe.value = it.copy(sentenceStart = note) }
