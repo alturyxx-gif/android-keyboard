@@ -526,7 +526,9 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
             else -> BeamValues.highBeam
         }
 
-        val topK = if(useHighBeam) 4 else 1
+        // 8 candidates when the swipe ends: the typing model and your own words re-score them and
+        // the best 4 are shown (a word the engine ranked 5th-8th, like "clicking", can still win)
+        val topK = if(useHighBeam) 8 else 1
 
         val results = synchronized(BinaryDictionary.sTrieUsageLock) {
             if(appliedTries?.isEmpty() != false) {
@@ -646,8 +648,16 @@ class SwipeDecoderDictionary(val context: Context, val locale: Locale) : Diction
             SwipeDiagnostics.lastSwipe.value?.let { SwipeDiagnostics.lastSwipe.value = it.copy(sentenceStart = note) }
         }
 
+        // Words you've typed before count a little more ("clicking" after typing it twice)
+        if (useHighBeam) try {
+            val memory = org.futo.inputmethod.latin.xlm.personal.PersonalisationStore.memory
+            scores = org.futo.inputmethod.latin.tap.SwipeAdjust.withPersonalBoost(scores, results.map { memory.count(it.word) })
+        } catch (e: Exception) { Log.w("SwipeDecoderDictionary", "Personal boost failed", e) }
+        val shown = scores.indices.sortedByDescending { scores[it] }.take(4).toSet()
+
         val list = ArrayList<SuggestedWords.SuggestedWordInfo>(results.size)
         results.forEachIndexed { i, it ->
+            if (useHighBeam && i !in shown) return@forEachIndexed
             list.add(SuggestedWords.SuggestedWordInfo(
                 it.word, "", (scores[i] * 1000.0f + 10000.0f).toInt(), SuggestedWords.SuggestedWordInfo.KIND_CORRECTION, this, 0, 0
             ).apply {

@@ -69,9 +69,20 @@ object InputRules {
         "tmr", "tmrw", "rn", "ty", "tysm", "np", "yw", "lol", "lmao", "lmfao", "rofl", "bc", "cuz", "pls", "plz",
         "thx", "tho", "dm", "dms", "fyi", "asap", "ong", "bruh", "kk", "ik", "yk", "wtf", "wth", "omg", "ttys",
         "gtg", "g2g", "afaik", "tbf", "ftw", "fomo", "rip", "atm", "sus", "nah", "ye", "yea", "ya",
+        "ykw", "wdym", "wym", "hbd", "nm", "tf", "wya", "hru", "ppl", "pfp", "bff", "bffs", "irl",
     )
 
     fun isChatAbbreviation(word: String): Boolean = word.lowercase() in CHAT_ABBREVIATIONS
+
+    /**
+     * Mixed capitals you typed on purpose ("IEMs", "iPhone", "macOS"): a capital after the first
+     * letter and a lowercase letter somewhere. Never autocorrected ("IEMs" became "IEMS").
+     */
+    fun isMixedCase(typed: String): Boolean {
+        val letters = typed.filter { it.isLetter() }
+        if (letters.length < 2) return false
+        return letters.drop(1).any { it.isUpperCase() } && letters.any { it.isLowerCase() }
+    }
 
     /**
      * A short word with its last letter doubled for effect ("noo", "yoo", "heyy", "okk"): kept as

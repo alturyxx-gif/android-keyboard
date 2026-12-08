@@ -490,3 +490,19 @@ class ChatWordsTest {
         assertFalse(InputRules.endsWithLoneLetter("hello"))
     }
 }
+
+class MixedCaseAndBoostTest {
+    @Test fun mixedCaseWordsAreKept() {
+        for (w in listOf("IEMs", "iPhone", "macOS", "McDonald")) assertTrue(w, InputRules.isMixedCase(w))
+        for (w in listOf("IEMS", "hello", "Hello", "I", "OK")) assertFalse(w, InputRules.isMixedCase(w))
+        assertTrue(InputRules.isChatAbbreviation("ykw"))
+    }
+
+    @Test fun yourWordsGetASmallBoost() {
+        val r = SwipeAdjust.withPersonalBoost(floatArrayOf(5.0f, 4.9f), listOf(0, 2))
+        assertTrue(r[1] > r[0])          // typed twice before: wins a near tie
+        val r2 = SwipeAdjust.withPersonalBoost(floatArrayOf(6.0f, 4.9f), listOf(0, 2))
+        assertTrue(r2[0] > r2[1])        // but not a clear gap
+        assertEquals(1, SwipeAdjust.withPersonalBoost(floatArrayOf(1f), listOf(0, 1)).size)
+    }
+}

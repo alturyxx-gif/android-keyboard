@@ -435,6 +435,7 @@ public class LanguageModelFacilitator(
         val stretched = typedWord.isNotEmpty() && org.futo.inputmethod.latin.tap.MissedSpaceSplit.isStretched(typedWord)
         // Chat abbreviations (lmk, omw, jk...) and short doubled words ("noo", "heyy"): kept too
         val chatWord = typedWord.isNotEmpty() && (org.futo.inputmethod.latin.tap.InputRules.isChatAbbreviation(typedWord)
+                || org.futo.inputmethod.latin.tap.InputRules.isMixedCase(typedWord)
                 || org.futo.inputmethod.latin.tap.InputRules.isEmphasisDouble(typedWord) {
                     dictionaryFacilitator.isValidSpellingWord(it) || dictionaryFacilitator.isValidSpellingWord(it.lowercase())
                 })

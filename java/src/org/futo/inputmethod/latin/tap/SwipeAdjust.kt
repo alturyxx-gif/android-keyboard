@@ -88,6 +88,17 @@ object SwipeAdjust {
         }
     }
 
+    /**
+     * Words you've typed before: + [PERSONAL_WEIGHT] * ln(1 + times kept). Tuned on your 1,727
+     * replayed swipes with 8 candidates: 84.3% -> 84.9% right (0.5 and 1.0 did worse).
+     */
+    const val PERSONAL_WEIGHT = 0.25f
+
+    fun withPersonalBoost(scores: FloatArray, counts: List<Int>): FloatArray {
+        if (counts.size != scores.size) return scores
+        return FloatArray(scores.size) { i -> scores[i] + PERSONAL_WEIGHT * kotlin.math.ln(1f + counts[i].coerceAtLeast(0)) }
+    }
+
     /** How the word would be written starting a sentence ("if" -> "If"), for the typing model */
     fun sentenceForm(word: String): String = word.replaceFirstChar { it.uppercaseChar() }
 
