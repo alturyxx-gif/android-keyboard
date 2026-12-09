@@ -47,8 +47,21 @@ object MissedSpaceSplit {
         return best
     }
 
-    /** A letter held for effect ("youuuuu", "ohhhh", "aaaand"): not two words */
-    fun isStretched(typed: String): Boolean {
+    /**
+     * A letter held for effect ("youuuuu", "ohhhh", "aaaand"), or laughter made of a repeated
+     * pair of letters ("hahaha", "AHAHAHAHA", "hehehe", "lololol"): not two words, not a typo.
+     */
+    fun isStretched(typed: String): Boolean = isHeldLetter(typed) || isLaughter(typed)
+
+    /** Two different letters alternating at least 5 letters long ("hahah", "ahahahaha", "lolol") */
+    fun isLaughter(typed: String): Boolean {
+        val l = typed.lowercase()
+        if (l.length < 5 || !l.all { it.isLetter() } || l[0] == l[1]) return false
+        for (i in 2 until l.length) if (l[i] != l[i - 2]) return false
+        return true
+    }
+
+    private fun isHeldLetter(typed: String): Boolean {
         var run = 1
         for (i in 1 until typed.length) {
             run = if (typed[i].lowercaseChar() == typed[i - 1].lowercaseChar()) run + 1 else 1

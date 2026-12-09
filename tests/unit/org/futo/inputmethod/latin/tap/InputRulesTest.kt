@@ -506,3 +506,14 @@ class MixedCaseAndBoostTest {
         assertEquals(1, SwipeAdjust.withPersonalBoost(floatArrayOf(1f), listOf(0, 1)).size)
     }
 }
+
+class LaughterTest {
+    @Test fun laughterIsKept() {
+        for (w in listOf("hahaha", "AHAHAHAHA", "hehehe", "lololol", "hahah", "jajaja")) {
+            assertTrue(w, MissedSpaceSplit.isLaughter(w)); assertTrue(w, MissedSpaceSplit.isStretched(w))
+        }
+        for (w in listOf("haha", "banana", "hello", "aaaaa", "papa", "mama")) assertFalse(w, MissedSpaceSplit.isLaughter(w))
+        assertTrue(MissedSpaceSplit.isStretched("youuuu"))
+        assertTrue(InputRules.isChatAbbreviation("lwk"))
+    }
+}
