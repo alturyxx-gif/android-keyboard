@@ -70,18 +70,30 @@ object InputRules {
         "thx", "tho", "dm", "dms", "fyi", "asap", "ong", "bruh", "kk", "ik", "yk", "wtf", "wth", "omg", "ttys",
         "gtg", "g2g", "afaik", "tbf", "ftw", "fomo", "rip", "atm", "sus", "nah", "ye", "yea", "ya",
         "ykw", "wdym", "wym", "hbd", "nm", "tf", "wya", "hru", "ppl", "pfp", "bff", "bffs", "irl", "lwk",
+        "rq", "fsr", "stfu", "wtv", "oml", "smth", "idrc", "ofc", "ty", "tyvm",
     )
 
     fun isChatAbbreviation(word: String): Boolean = word.lowercase() in CHAT_ABBREVIATIONS
 
     /**
-     * Mixed capitals you typed on purpose ("IEMs", "iPhone", "macOS"): a capital after the first
-     * letter and a lowercase letter somewhere. Never autocorrected ("IEMs" became "IEMS").
+     * Mixed capitals you typed on purpose: never autocorrected ("IEMs" became "IEMS").
+     *  - lowercase then a capital at the 2nd letter: iPhone, eBay
+     *  - capitals then lowercase: IEMs, PCs
+     *  - lowercase then 2+ capitals: macOS
+     *  - camel case with a capital at the start: YouTube, McDonald, PlayStation
+     * A lone capital inside a lowercase word is a stray shift ("crZy"): corrected as usual.
      */
+    private val MIXED_CASE_PATTERNS = listOf(
+        Regex("^[a-z][A-Z][A-Za-z]*$"),
+        Regex("^[A-Z]{2,}[a-z]+$"),
+        Regex("^[a-z]+[A-Z]{2,}$"),
+        Regex("^[A-Z][a-z]+(?:[A-Z][a-z]+)+$"),
+    )
+
     fun isMixedCase(typed: String): Boolean {
         val letters = typed.filter { it.isLetter() }
-        if (letters.length < 2) return false
-        return letters.drop(1).any { it.isUpperCase() } && letters.any { it.isLowerCase() }
+        if (letters.length < 2 || letters.length != typed.replace("'", "").length) return false
+        return MIXED_CASE_PATTERNS.any { it.matches(letters) }
     }
 
     /**

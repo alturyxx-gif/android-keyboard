@@ -493,8 +493,9 @@ class ChatWordsTest {
 
 class MixedCaseAndBoostTest {
     @Test fun mixedCaseWordsAreKept() {
-        for (w in listOf("IEMs", "iPhone", "macOS", "McDonald")) assertTrue(w, InputRules.isMixedCase(w))
-        for (w in listOf("IEMS", "hello", "Hello", "I", "OK")) assertFalse(w, InputRules.isMixedCase(w))
+        for (w in listOf("IEMs", "iPhone", "macOS", "McDonald", "YouTube", "eBay", "PCs")) assertTrue(w, InputRules.isMixedCase(w))
+        for (w in listOf("IEMS", "hello", "Hello", "I", "OK", "crZy", "helLo", "thE")) assertFalse(w, InputRules.isMixedCase(w))
+        for (w in listOf("rq", "fsr", "stfu", "wtv", "oml")) assertTrue(w, InputRules.isChatAbbreviation(w))
         assertTrue(InputRules.isChatAbbreviation("ykw"))
     }
 
