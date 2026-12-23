@@ -47,7 +47,9 @@ object FuzzySplit {
 
     /** Prefer a reading with no letters changed when it costs at most this much more */
     var PREFER_CLEAN = true
-    var CLEAN_SLACK = 1f
+    var CLEAN_SLACK = 1.25f
+    /** ...and both its words are at least this common */
+    var EXACT_PAIR_FREQUENCY = 100
 
     private const val CANDIDATES = 6
     /** Cost per place down the engine's list of suggestions */
@@ -95,11 +97,13 @@ object FuzzySplit {
         val ranked = found.filter { it.words.size >= 2 }.sortedBy { it.cost }.distinctBy { it.words.joinToString(" ") }
         val cheapest = ranked.firstOrNull() ?: return null
         // Exactly the letters you typed ("icecream" -> "ice cream") before a reading that changes
-        // some ("ice team"), when it costs about the same
+        // some ("ice team", "I scream"), unless it costs much more
         fun isClean(s: Seg) = s.edits - (s.words.size - 1) <= 0f &&
             s.words.all { w -> w.length == 1 || engine.frequency(w) >= CLEAN_PAIR_FREQUENCY }
-        val exact = if (PREFER_CLEAN && !isClean(cheapest))
-            ranked.firstOrNull { it.words.size == cheapest.words.size && it.cost <= cheapest.cost + CLEAN_SLACK && isClean(it) } else null
+        // (only the space is missing, and no short pieces: those fit almost any text)
+        fun isExact(s: Seg) = isClean(s) && s.words.all { it.length >= 3 && engine.frequency(it) >= EXACT_PAIR_FREQUENCY } && s.words.joinToString("").equals(lower, true)
+        val exact = if (PREFER_CLEAN && !isExact(cheapest))
+            ranked.firstOrNull { it.words.size == 2 && it.cost <= cheapest.cost + CLEAN_SLACK && isExact(it) } else null
         val best = exact ?: cheapest
         // Too far from what was typed to be a believable fix
         if (best.edits > maxEdits(typed.length) + (best.words.size - 2)) return null
@@ -108,8 +112,8 @@ object FuzzySplit {
         val singleBest = ranked(engine, lower, singleList, completion = true).firstOrNull()
         val single = singleBest?.second ?: Float.MAX_VALUE
         if (best.cost > single + OFFER_SLACK) return null
-        // A clean reading only competes with other clean ones
-        val second = if (exact != null) ranked.firstOrNull { it !== exact && isClean(it) } else ranked.getOrNull(1)
+        // An exact reading only competes with other exact ones
+        val second = if (exact != null) ranked.firstOrNull { it !== exact && isExact(it) } else ranked.getOrNull(1)
         val close = second != null && second.cost - best.cost < CLOSE_CALL
         val alt = second?.takeIf { close && it.cost <= single + OFFER_SLACK }?.let { matchCase(typed, it.words.joinToString(" ")) }
         // Two real, common words with no letter changed ("deepdive" -> "deep dive") beat one word
