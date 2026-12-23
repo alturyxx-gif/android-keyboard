@@ -151,11 +151,12 @@ class FuzzySplitHostTest {
         FuzzySplit.FREQ_SCALE = 60f; FuzzySplit.AUTO_MARGIN = 0.5f; FuzzySplit.CLOSE_CALL = 1f; FuzzySplit.RANK_COST = 0.25f
         // Missing spaces (no letter in between): with and without the new rule
         val missing = missingSpaceCases(host)
-        for (allow in listOf(false, true)) for (mc in if (allow) listOf(1.5f) else listOf(1.5f)) {
-            FuzzySplit.ALLOW_MISSING_SPACE = allow; FuzzySplit.MISSING_SPACE_COST = mc
+        for ((allow, clean) in listOf(false to true, true to false, true to true)) {
+            val mc = 1.5f
+            FuzzySplit.ALLOW_MISSING_SPACE = allow; FuzzySplit.MISSING_SPACE_COST = mc; FuzzySplit.PREFER_CLEAN = clean
             val sb = evaluate(host, pairs, decoys)
             val sm = evaluate(host, missing, emptyList())
-            report.append("  missing-space rule ${if (allow) "on, cost $mc" else "off"}: left-out spaces (${missing.size}) right autocorrected ${sm.autoRight}, " +
+            report.append("  missing-space rule ${if (allow) "on, cost $mc, prefer unchanged letters $clean" else "off"}: left-out spaces (${missing.size}) right autocorrected ${sm.autoRight}, " +
                     "shown ${sm.inTop2}, wrong ${sm.autoWrong} | b/v/n cases right ${sb.autoRight}, wrong ${sb.autoWrong}, shown ${sb.inTop2} | single words split ${sb.decoySplit}\n")
         }
         FuzzySplit.ALLOW_MISSING_SPACE = true; FuzzySplit.MISSING_SPACE_COST = 1.5f
@@ -199,6 +200,25 @@ class FuzzySplitHostTest {
         // Was "space at" ("ar" fixed to "at") on the phone
         val r = FuzzySplit.find("spacebar", letters, engine(host, "spacebar"), null)
         assertEquals("space bar", r?.text)
+    }
+
+    @Test fun unchangedLettersBeatAChangedWord() {
+        val host = HostDictionary.open()
+        assumeTrue(host != null); host!!
+        for ((typed, want) in listOf("icecream" to "ice cream", "spacebar" to "space bar")) {
+            val r = FuzzySplit.find(typed, letters, engine(host, typed), null)
+            println("CLEAN $typed -> $r")
+            assertEquals(want, r?.text)
+        }
+        assertTrue(FuzzySplit.find("icecream", letters, engine(host, "icecream"), null)!!.autocorrect)
+    }
+
+    @Test fun differentRealWordOnTheRealDictionary() {
+        val host = HostDictionary.open()
+        assumeTrue(host != null); host!!
+        assertTrue(InputRules.isDifferentRealWord("goodnight", "goodbye") { host.isValid(it) })
+        assertEquals("i love", MissedSpaceSplit.bestSplit("inlove", letters) { host.isValid(it) || it == "i" })
+        assertEquals("in love", MissedSpaceSplit.inReading("inlove") { host.isValid(it) })
     }
 
     @Test fun twoCleanWordsBeatATwoLetterFix() {

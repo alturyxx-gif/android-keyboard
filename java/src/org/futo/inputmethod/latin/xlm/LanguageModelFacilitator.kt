@@ -440,7 +440,11 @@ public class LanguageModelFacilitator(
                     dictionaryFacilitator.isValidSpellingWord(it) || dictionaryFacilitator.isValidSpellingWord(it.lowercase())
                 })
         val protectTyped = typedWord.isNotEmpty() && (stretched || chatWord || (trainingEnabled
-                && (PersonalisationStore.urduVocab.shouldProtect(typedWord, sentenceSoFar) || isYourSlang(typedWord, suggestionResults))))
+                && (PersonalisationStore.urduVocab.shouldProtect(typedWord, sentenceSoFar) || isYourSlang(typedWord, suggestionResults)))
+                // "goodnight" -> "goodbye": a real word changed into quite a different one
+                || (suggestionResults.firstOrNull()?.mWord?.let { top ->
+                    org.futo.inputmethod.latin.tap.InputRules.isDifferentRealWord(typedWord, top) { dictionaryFacilitator.isValidSpellingWord(it) }
+                } ?: false))
         if(trainingEnabled) {
             addInstantSuggestions(suggestionResults, typedWord, sentenceSoFar, protectTyped)
         } else if(protectTyped) {
@@ -607,6 +611,7 @@ public class LanguageModelFacilitator(
         val correction = results.firstOrNull { !it.mWord.equals(typedWord, ignoreCase = true) }?.mWord ?: return false
         val correctionCount = maxOf(memory.count(correction), memory.count(correction.lowercase()))
         return org.futo.inputmethod.latin.tap.InputRules.protectSlang(typedCount, correctionCount)
+                || org.futo.inputmethod.latin.tap.InputRules.keptByHabit(typedCount, memory.correctedCount(typedWord))
     }
 
     /**
@@ -634,8 +639,16 @@ public class LanguageModelFacilitator(
             val keyboard = keyboardSwitcher.keyboard
             val letters = org.futo.inputmethod.latin.tap.MissedSpaceSplit.splitLetters(keyboard)
             val top = results.maxOfOrNull { it.mScore } ?: 0
-            val split = org.futo.inputmethod.latin.tap.MissedSpaceSplit.bestSplit(typedWord, letters) {
+            val prev = sentenceSoFar.trim().split(' ').lastOrNull { it.isNotBlank() }
+            var split = org.futo.inputmethod.latin.tap.MissedSpaceSplit.bestSplit(typedWord, letters) {
                 dictionaryFacilitator.isValidSpellingWord(it)
+            }
+            if (split != null && split.startsWith("i ", ignoreCase = true)) {
+                // "inlove": "in love" after "i'm", otherwise "i love" with "in love" beside it
+                org.futo.inputmethod.latin.tap.MissedSpaceSplit.inReading(typedWord) { dictionaryFacilitator.isValidSpellingWord(it) }?.let { other ->
+                    val shown = if (org.futo.inputmethod.latin.tap.MissedSpaceSplit.prefersIn(prev)) split.also { split = other } else other
+                    results.add(SuggestedWordInfo(shown!!, "", top - 1, SuggestedWordInfo.KIND_CORRECTION, null, 0, 0))
+                }
             }
             if (split != null) {
                 // Autocorrect only when both words are common ("use et", "wat hint", "dooms
@@ -657,7 +670,6 @@ public class LanguageModelFacilitator(
             if (keyboard == null) return
             // Mistakes in both words too ("helobthre"): correct each half with the dictionary
             val engine = SplitEngine(typedWord, values.composedData, keyboard)
-            val prev = sentenceSoFar.trim().split(' ').lastOrNull { it.isNotBlank() }
             // The keyboard already searched the whole word for the suggestion bar: reuse it
             val single = dictWords.sortedByDescending { it.mScore }.map { it.mWord }.takeIf { it.isNotEmpty() }
             val t0 = System.nanoTime()

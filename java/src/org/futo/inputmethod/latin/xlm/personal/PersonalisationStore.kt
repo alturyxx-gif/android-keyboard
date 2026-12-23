@@ -116,6 +116,7 @@ object PersonalisationStore {
                 urduMemory.learn(prev, entry.committedWord)
             } else {
                 memory.learn(prev, entry.committedWord)
+                memory.learnCorrection(entry)
             }
             _historySize.value = history.size
             sinceFlush++
@@ -140,6 +141,8 @@ object PersonalisationStore {
             val idx = history.indexOfLast { it.key.startsWith(key) || it.key == key }
             if (idx == -1) return null
             val removed = history.removeAt(idx)
+            // Undone: not a correction you accepted
+            if (!removed.romanUrdu) memory.learnCorrection(removed, -1)
             if (history.none { it.committedWord == removed.committedWord }) {
                 memory.forget(removed.committedWord)
                 urduMemory.forget(removed.committedWord)

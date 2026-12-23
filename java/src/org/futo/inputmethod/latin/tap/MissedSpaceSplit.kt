@@ -47,16 +47,34 @@ object MissedSpaceSplit {
         return best
     }
 
+    /** "i" can't follow these: "i'm inlove" is "in love", not "I love" with n hit for the space */
+    private val BEFORE_IN = setOf("i'm", "im", "is", "are", "was", "were", "be", "been", "being", "am",
+        "you're", "youre", "he's", "hes", "she's", "shes", "we're", "they're", "theyre", "fall", "falls",
+        "fell", "falling", "fallen", "not", "still")
+
+    /**
+     * "inlove" reads as "i love" (n hit instead of space) or "in love" (space left out). Returns
+     * the "in ..." reading, or null when [typed] doesn't have both.
+     */
+    fun inReading(typed: String, isWord: (String) -> Boolean): String? {
+        if (typed.length < 5 || !typed.startsWith("in", ignoreCase = true)) return null
+        val rest = typed.substring(2)
+        if (!rest.all { it.isLetter() } || !(isWord(rest) || isWord(rest.lowercase()))) return null
+        return typed.substring(0, 2) + " " + rest
+    }
+
+    fun prefersIn(previousWord: String?): Boolean = previousWord?.lowercase() in BEFORE_IN
+
     /**
      * A letter held for effect ("youuuuu", "ohhhh", "aaaand"), or laughter made of a repeated
      * pair of letters ("hahaha", "AHAHAHAHA", "hehehe", "lololol"): not two words, not a typo.
      */
     fun isStretched(typed: String): Boolean = isHeldLetter(typed) || isLaughter(typed)
 
-    /** Two different letters alternating at least 5 letters long ("hahah", "ahahahaha", "lolol") */
+    /** Two different letters alternating at least 4 letters long ("hehe", "jkjk", "ahahahaha", "lolol") */
     fun isLaughter(typed: String): Boolean {
         val l = typed.lowercase()
-        if (l.length < 5 || !l.all { it.isLetter() } || l[0] == l[1]) return false
+        if (l.length < 4 || !l.all { it.isLetter() } || l[0] == l[1]) return false
         for (i in 2 until l.length) if (l[i] != l[i - 2]) return false
         return true
     }

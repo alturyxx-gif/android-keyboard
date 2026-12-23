@@ -510,11 +510,48 @@ class MixedCaseAndBoostTest {
 
 class LaughterTest {
     @Test fun laughterIsKept() {
-        for (w in listOf("hahaha", "AHAHAHAHA", "hehehe", "lololol", "hahah", "jajaja")) {
+        for (w in listOf("hahaha", "AHAHAHAHA", "hehehe", "lololol", "hahah", "jajaja", "hehe", "jkjk")) {
             assertTrue(w, MissedSpaceSplit.isLaughter(w)); assertTrue(w, MissedSpaceSplit.isStretched(w))
         }
-        for (w in listOf("haha", "banana", "hello", "aaaaa", "papa", "mama")) assertFalse(w, MissedSpaceSplit.isLaughter(w))
+        for (w in listOf("hah", "banana", "hello", "aaaaa", "that", "noon")) assertFalse(w, MissedSpaceSplit.isLaughter(w))
         assertTrue(MissedSpaceSplit.isStretched("youuuu"))
         assertTrue(InputRules.isChatAbbreviation("lwk"))
+    }
+}
+
+class KeptWordsTest {
+    @Test fun wordsYouKeepAreNotChanged() {
+        assertTrue(InputRules.isChatAbbreviation("abt")); assertTrue(InputRules.isChatAbbreviation("MHM"))
+        assertTrue(InputRules.keptByHabit(13, 2))
+        assertFalse(InputRules.keptByHabit(4, 0))      // not often enough yet
+        assertFalse(InputRules.keptByHabit(104, 900))  // "im" -> "i'm" keeps working
+        assertFalse(InputRules.keptByHabit(5, 3))
+    }
+
+    @Test fun aRealWordIsNotSwappedForADifferentOne() {
+        val words = setOf("goodnight", "liar", "chick", "teal", "wont")
+        val d = { a: String, b: String -> InputRules.isDifferentRealWord(a, b) { it in words } }
+        assertTrue(d("goodnight", "goodbye")); assertTrue(d("Liar", "list"))
+        assertFalse(d("chick", "chicken")); assertFalse(d("teal", "real")); assertFalse(d("wont", "won't"))
+        assertFalse(d("helpo", "world"))               // not a word: corrected as usual
+    }
+
+    @Test fun acceptedCorrectionsAreCountedAndUndone() {
+        fun entry(typed: String?, word: String, importance: Int) = org.futo.inputmethod.latin.xlm.HistoryLogForTraining(
+            key = "", priorContext = "", ngramContext = "", committedWord = word, misspelledWord = typed,
+            importance = importance, locale = "en", timeStamp = 0)
+        val m = org.futo.inputmethod.latin.xlm.personal.RecentPhraseMemory()
+        val fix = entry("abt", "about", 0)
+        m.learnFromHistory(listOf(fix, entry("abt", "about", 0), entry("abt", "about", 1), entry("abt", "abt", 0), entry(null, "x", 0)))
+        assertEquals(2, m.correctedCount("ABT"))
+        m.learnCorrection(fix, -1); assertEquals(1, m.correctedCount("abt"))
+        m.clear(); assertEquals(0, m.correctedCount("abt"))
+    }
+
+    @Test fun inLoveAfterIm() {
+        val isW = { w: String -> w in setOf("love", "know") }
+        assertEquals("in love", MissedSpaceSplit.inReading("inlove", isW))
+        assertNull(MissedSpaceSplit.inReading("inxyz", isW))
+        assertTrue(MissedSpaceSplit.prefersIn("I'm")); assertFalse(MissedSpaceSplit.prefersIn(null)); assertFalse(MissedSpaceSplit.prefersIn("yes"))
     }
 }

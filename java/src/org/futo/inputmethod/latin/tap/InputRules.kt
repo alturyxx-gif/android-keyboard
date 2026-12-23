@@ -58,6 +58,27 @@ object InputRules {
 
     fun protectSlang(typedCount: Int, correctionCount: Int): Boolean = typedCount >= MIN_KEPT && typedCount >= correctionCount
 
+    /** Words kept this often aren't autocorrected, however common the correction is (see [keptByHabit]) */
+    const val MIN_HABIT = 5
+
+    /**
+     * You've kept this exact word [typedCount] times and let autocorrect change it at most half as
+     * often ([correctedCount]). [protectSlang] compares with how common the correction is, so "abt"
+     * (kept 13 times) still became "any" (typed 18 times).
+     */
+    fun keptByHabit(typedCount: Int, correctedCount: Int): Boolean =
+        typedCount >= MIN_HABIT && typedCount >= 2 * correctedCount
+
+    /**
+     * A real word changed into quite a different one ("goodnight" -> "goodbye", "liar" -> "list"):
+     * not a typo fix. Finishing the word ("chick" -> "chicken") and apostrophes don't count.
+     */
+    fun isDifferentRealWord(typed: String, correction: String, isWord: (String) -> Boolean): Boolean {
+        val t = typed.lowercase().replace("'", ""); val c = correction.lowercase().replace("'", "")
+        if (t.length < 4 || ' ' in c || c.startsWith(t)) return false
+        return FuzzySplit.editDistance(t, c) >= 2f && (isWord(typed) || isWord(typed.lowercase()))
+    }
+
     /**
      * Chat abbreviations: never autocorrected, even the first time (slang protection only starts
      * after you've kept a word twice). From your undone autocorrections: lmk -> lol, omw -> one,
@@ -70,7 +91,7 @@ object InputRules {
         "thx", "tho", "dm", "dms", "fyi", "asap", "ong", "bruh", "kk", "ik", "yk", "wtf", "wth", "omg", "ttys",
         "gtg", "g2g", "afaik", "tbf", "ftw", "fomo", "rip", "atm", "sus", "nah", "ye", "yea", "ya",
         "ykw", "wdym", "wym", "hbd", "nm", "tf", "wya", "hru", "ppl", "pfp", "bff", "bffs", "irl", "lwk",
-        "rq", "fsr", "stfu", "wtv", "oml", "smth", "idrc", "ofc", "ty", "tyvm",
+        "rq", "fsr", "stfu", "wtv", "oml", "smth", "idrc", "tyvm", "abt", "mhm",
     )
 
     fun isChatAbbreviation(word: String): Boolean = word.lowercase() in CHAT_ABBREVIATIONS

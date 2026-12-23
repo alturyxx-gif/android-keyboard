@@ -45,6 +45,10 @@ object FuzzySplit {
     /** Not autocorrected when the second-best pair is within this cost (a close call: both shown) */
     var CLOSE_CALL = 1f
 
+    /** Prefer a reading with no letters changed when it costs at most this much more */
+    var PREFER_CLEAN = true
+    var CLEAN_SLACK = 1f
+
     private const val CANDIDATES = 6
     /** Cost per place down the engine's list of suggestions */
     var RANK_COST = 0.25f
@@ -89,7 +93,14 @@ object FuzzySplit {
         segment(lower, 0, previousWord, MAX_WORDS - 1, letters, searches, found, emptyList(), 0f, 0f, !omissionAllowed)
         lastSearches = searches.count
         val ranked = found.filter { it.words.size >= 2 }.sortedBy { it.cost }.distinctBy { it.words.joinToString(" ") }
-        val best = ranked.firstOrNull() ?: return null
+        val cheapest = ranked.firstOrNull() ?: return null
+        // Exactly the letters you typed ("icecream" -> "ice cream") before a reading that changes
+        // some ("ice team"), when it costs about the same
+        fun isClean(s: Seg) = s.edits - (s.words.size - 1) <= 0f &&
+            s.words.all { w -> w.length == 1 || engine.frequency(w) >= CLEAN_PAIR_FREQUENCY }
+        val exact = if (PREFER_CLEAN && !isClean(cheapest))
+            ranked.firstOrNull { it.words.size == cheapest.words.size && it.cost <= cheapest.cost + CLEAN_SLACK && isClean(it) } else null
+        val best = exact ?: cheapest
         // Too far from what was typed to be a believable fix
         if (best.edits > maxEdits(typed.length) + (best.words.size - 2)) return null
         // Letters you haven't typed yet ("autocorr" -> "autocorrect") aren't mistakes
@@ -97,13 +108,13 @@ object FuzzySplit {
         val singleBest = ranked(engine, lower, singleList, completion = true).firstOrNull()
         val single = singleBest?.second ?: Float.MAX_VALUE
         if (best.cost > single + OFFER_SLACK) return null
-        val second = ranked.getOrNull(1)
+        // A clean reading only competes with other clean ones
+        val second = if (exact != null) ranked.firstOrNull { it !== exact && isClean(it) } else ranked.getOrNull(1)
         val close = second != null && second.cost - best.cost < CLOSE_CALL
         val alt = second?.takeIf { close && it.cost <= single + OFFER_SLACK }?.let { matchCase(typed, it.words.joinToString(" ")) }
         // Two real, common words with no letter changed ("deepdive" -> "deep dive") beat one word
         // that needs two or more letters changed ("deprive")
-        val letterEdits = best.edits - (best.words.size - 1)
-        val clean = letterEdits <= 0f && best.words.all { w -> w.length == 1 || engine.frequency(w) >= CLEAN_PAIR_FREQUENCY }
+        val clean = isClean(best)
         val singleEdits = singleBest?.let { completionDistance(lower, it.first.lowercase()) } ?: Float.MAX_VALUE
         val beatsSingle = best.cost + AUTO_MARGIN <= single || (clean && singleEdits >= 2f)
         // Still the start of a real word ("autocorr"): offered, never applied, and never ahead of it

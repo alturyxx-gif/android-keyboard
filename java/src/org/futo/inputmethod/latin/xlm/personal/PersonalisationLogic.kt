@@ -306,6 +306,8 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
     private val pairs = LinkedHashMap<String, HashMap<String, Int>>(16, 0.75f, true)
     /** Counts by lowercase word: "DONT", "Dont" and "dont" are one word */
     private val lowerCounts = HashMap<String, Int>()
+    /** Times autocorrect changed a typed word into another one and you left it (by lowercase word) */
+    private val corrected = HashMap<String, Int>()
     /** Words by lowercase spelling, sorted, so completions only look at words with the prefix */
     private val byLower = java.util.TreeMap<String, MutableSet<String>>()
 
@@ -313,6 +315,7 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
     fun clear() {
         unigrams.clear()
         lowerCounts.clear()
+        corrected.clear()
         byLower.clear()
         pairs.clear()
     }
@@ -379,11 +382,25 @@ class RecentPhraseMemory(private val maxPairs: Int = 5000) {
     @Synchronized
     fun count(word: String): Int = lowerCounts[word.trim().lowercase()] ?: 0
 
+    /** How often autocorrect changed [typed] into something else and you left it */
+    @Synchronized
+    fun correctedCount(typed: String): Int = corrected[typed.trim().lowercase()] ?: 0
+
+    /** An autocorrection you left in place (picks from the bar don't count: often unfinished words) */
+    @Synchronized
+    fun learnCorrection(entry: HistoryLogForTraining, by: Int = 1) {
+        val typed = entry.misspelledWord?.trim()?.lowercase() ?: return
+        if (entry.importance != Importance.DECIDED || typed.isEmpty() || typed == entry.committedWord.trim().lowercase()) return
+        val n = (corrected[typed] ?: 0) + by
+        if (n > 0) corrected[typed] = n else corrected.remove(typed)
+    }
+
     @Synchronized
     fun learnFromHistory(entries: List<HistoryLogForTraining>) {
         for (e in entries) {
             val prev = e.ngramContext.trim().split(' ').lastOrNull { it.isNotBlank() }
             learn(prev, e.committedWord)
+            learnCorrection(e)
         }
     }
 }
